@@ -1,0 +1,21 @@
+# 操作系统与磁盘镜像（严禁上传）
+*.vhdx
+*.vhd
+.DS_Store
+Thumbs.db
+
+# 隐私配置与本地数据库卷
+.env
+.ragignore
+qdrant_data/
+mongo_data/
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.pytest_cache/
+
+# 日志与临时文件
+logs/
+*.log

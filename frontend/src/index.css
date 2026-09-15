@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian-bg: #1e1e1e;
+  --color-obsidian-card: #252526;
+  --color-obsidian-border: #333333;
+  --color-obsidian-purple: #8b5cf6;
+  --color-obsidian-purple-dim: rgba(139, 92, 246, 0.15);
+}
+
+body {
+  margin: 0;
+  background-color: #161618;
+  color: #e4e4e7;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: #2d2d30;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3e3e42;
+}
