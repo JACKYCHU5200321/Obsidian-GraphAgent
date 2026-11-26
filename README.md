@@ -51,16 +51,13 @@
                   │                                      │
                   ▼                                      │
       [ LangGraph 状态机编排中枢 ]                       │
-                  ├─► 学习模式 (Learning) ───────────────┤ (Parent-Child 向量精准召回)
+                  ├─► 学习模式 (Learning) ──► [ Qwen 3.8-Max 推理引擎 ] ──► 精准答疑
                   │       └─ 上下文不足时 ──► 触发 DuckDuckGo 外部检索
                   │
-                  └─► 整理模式 (Organize) ───────────────┘ (Mongo 知识边快速捞取)
+                  └─► 整理模式 (Organize) ──► [ DeepSeek-Chat 推理引擎 ]
                           └─ 本地 NetworkX 拓扑分析 (核心度/孤岛)
                                   │
-                                  ▼
-                     [ DeepSeek-Chat 推理引擎 ]
-                                  │ (流式输出)
-                                  ▼
+                                  ▼ (流式输出)
       [ 全局脉络总结 + 逻辑盲区排查 + [[双向链接落地建议]] ]
 ```
 
@@ -131,15 +128,21 @@ npm run dev
 浏览器访问 http://localhost:5173，将窗口平铺至屏幕右半屏，开启双屏交互。
 
 ## ⚙️ 环境变量速查表
-配置项,示例值,说明
-OBSIDIAN_VAULT_PATH,D:/OneDrive/MyVault,本地 Obsidian 仓库物理路径
-MONGODB_URI,mongodb://localhost:27017/,MongoDB 异步连接串
-QDRANT_URL,http://localhost:6333,Qdrant REST/gRPC 服务地址
-DASHSCOPE_API_KEY,sk-ws-xxxxxxxx,阿里 DashScope 密钥（多模态/向量化）
-DASHSCOPE_BASE_HTTP_API_URL,https://dashscope-intl.aliyuncs.com/api/v1,国际站/国内站 API 端点
-DEEPSEEK_API_KEY,sk-xxxxxxxx,DeepSeek 推理密钥
-DEEPSEEK_BASE_URL,https://api.deepseek.com,OpenAI 兼容接口基地址
-DEEPSEEK_MODEL,deepseek-chat,核心推理主模型
+
+| 配置项 | 示例值 | 说明 |
+| --- | --- | --- |
+| OBSIDIAN_VAULT_PATH | D:/OneDrive/MyVault | 本地 Obsidian 仓库物理路径 |
+| MONGODB_URI | mongodb://localhost:27017/ | MongoDB 异步连接串 |
+| QDRANT_URL | http://localhost:6333 | Qdrant REST/gRPC 服务地址 |
+| DASHSCOPE_API_KEY | sk-ws-xxxxxxxx | 阿里 DashScope 密钥（多模态/向量化/学习模式） |
+| DASHSCOPE_BASE_HTTP_API_URL | https://dashscope-intl.aliyuncs.com/api/v1 | 国际站/国内站 API 端点 |
+| EMBEDDING_MODEL | text-embedding-v3 | 向量化模型 |
+| VISION_MODEL | qwen-vl-max | 图片解析模型 |
+| QWEN38MAX_MODEL | qwen3.8-max | 学习模式推理模型（Qwen） |
+| QWEN_BASE_URL | https://dashscope-intl.aliyuncs.com/compatible-mode/v1 | Qwen OpenAI 兼容接口基地址 |
+| DEEPSEEK_API_KEY | sk-xxxxxxxx | DeepSeek 推理密钥 |
+| DEEPSEEK_BASE_URL | https://api.deepseek.com | OpenAI 兼容接口基地址 |
+| DEEPSEEK_MODEL | deepseek-chat | 整理模式推理模型（DeepSeek） |
 
 ## 📂 项目结构规范
 ```Plaintext

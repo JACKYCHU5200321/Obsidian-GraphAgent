@@ -1,18 +1,20 @@
+import uuid
+import time
 import json
 from typing import List, Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
-from langchain_core.messages import SystemMessage, HumanMessage
-from src.config import settings
-from src.db import file_registry
-from src.agent.workflow import agent_app, llm
-from src.agent.truncator import truncate_to_max_tokens
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="Obsidian RAG Agent", version="2.0.0")
+from src.config import settings
+from src.db import file_registry, chat_sessions, init_databases
+from src.agent.workflow import agent_app, organize_llm, trim_conversation_history
+from src.agent.truncator import truncate_to_max_tokens
 
-# 允许前端 Vite 跨域调用
+app = FastAPI(title="Obsidian RAG Agent", version="2.1.0")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,111 +24,188 @@ app.add_middleware(
 )
 
 class ChatRequest(BaseModel):
+    session_id: str                      # 必选：会话 thread_id
     query: str
     selected_files: Optional[List[str]] = []
     target_folder: Optional[str] = None
+    force_intent: Optional[str] = None   # 手动指定意图: "learning" / "organize" / None(自动路由)
 
-TUTOR_SYSTEM_PROMPT = """你是一位资深的 AI 与软件工程导师。
-基于提供的 [本地笔记] 和 [网络搜索]，解答学生的疑问。
-规则：
-1. 如果本地笔记有提及，优先以本地笔记为基准解答；
-2. 如果本地笔记有误或已过时，请温和指出并基于网络搜索补充最新知识；
-3. 输出请保持排版清晰，使用 Markdown 格式，适当高亮核心概念。"""
+class CreateSessionRequest(BaseModel):
+    title: Optional[str] = "新建知识会话"
 
-ORGANIZER_SYSTEM_PROMPT = """你是一位精通第二大脑架构的 Obsidian 知识管理大师。
-我为你提供了一个目录下所有笔记的『拓扑结构切片』，其中明确标注了各个概念所属的【来源文件】。
+# 系统提示词（整理模式）
+ORGANIZER_SYSTEM_PROMPT = """你是一位 Obsidian 知识管理大师。请基于网络拓扑为笔记提供深度洞察与双链落地建议。"""
 
-请完成以下三项任务：
-### 1. 🧭 全局知识脉络 (300字内)
-梳理当前目录下各篇笔记共同构成的核心技术体系与脉络。
+# 负责「流式生成答案」的图节点（将来整理模式加工具时在此扩展）
+STREAM_NODES = {"learning_agent"}
 
-### 2. 🧩 逻辑断层与盲区 (查漏补缺)
-根据笔记内容与孤岛节点，指出当前知识库还缺少哪些前置概念、桥梁技术或实践场景。
+# ================= 会话管理接口 =================
 
-### 3. 🔗 跨笔记双向链接建议 (必须基于真实存在的笔记文件名)
-请基于【来源文件】信息，指出哪些笔记与哪些笔记应当连通，给出至少 3 条落地建议。
-格式必须严格遵守：
-- **建议在** `[[来源笔记A文件名]]` **中添加指向** `[[目标笔记B文件名]]` **的链接**
-  - **关联逻辑**: 解释为什么这两篇笔记需要关联。
-  - **建议落地语句**: 给出一句可以直接复制进该笔记正文的 Markdown 语句（可配合锚点或短语概念）。"""
+@app.post("/api/sessions")
+async def create_session(req: CreateSessionRequest):
+    """新建对话窗口"""
+    session_id = str(uuid.uuid4())
+    session_doc = {
+        "_id": session_id,
+        "title": req.title,
+        "created_at": time.time(),
+        "updated_at": time.time()
+    }
+    await chat_sessions.insert_one(session_doc)
+    return session_doc
+
+@app.get("/api/sessions")
+async def list_sessions():
+    """获取所有历史会话列表（按时间倒序）"""
+    cursor = chat_sessions.find({}).sort("updated_at", -1)
+    sessions = await cursor.to_list(length=100)
+    return sessions
+
+@app.delete("/api/sessions/{session_id}")
+async def delete_session(session_id: str):
+    """删除指定会话"""
+    await chat_sessions.delete_one({"_id": session_id})
+    return {"status": "success"}
+
+@app.get("/api/sessions/{session_id}/history")
+async def get_session_history(session_id: str):
+    """从 Checkpointer 中拉取特定会话的全部历史对话记录"""
+    config = {"configurable": {"thread_id": session_id}}
+    state_snapshot = await agent_app.aget_state(config)
+    
+    history = []
+    if state_snapshot and state_snapshot.values.get("messages"):
+        for m in state_snapshot.values["messages"]:
+            history.append({
+                "role": "user" if isinstance(m, HumanMessage) else "assistant",
+                "content": m.content
+            })
+    return history
 
 @app.get("/api/vault-tree")
 async def get_vault_tree():
-    """供前端下拉框拉取所有已同步的文件与目录"""
     cursor = file_registry.find({"sync_status": "synced"})
     docs = await cursor.to_list(length=2000)
-
-    folders = set()
-    files = []
-
+    folders, files = set(), []
     for doc in docs:
         files.append(doc["_id"])
         folder = doc.get("folder_path", "").strip()
         if folder and folder != ".":
             folders.add(folder)
+    return {"folders": sorted(list(folders)), "files": sorted(files)}
 
-    return {
-        "folders": sorted(list(folders)),
-        "files": sorted(files)
-    }
+# ================= 核心对话接口 =================
 
 @app.post("/api/chat")
 async def chat_stream(request: ChatRequest):
+    config = {"configurable": {"thread_id": request.session_id}}
+    
+    # 自动更新会话标题（若为第一条消息，用前 16 个字作为会话名）
+    session = await chat_sessions.find_one({"_id": request.session_id})
+    if session and session.get("title") == "新建知识会话":
+        short_title = request.query[:16] + ("..." if len(request.query) > 16 else "")
+        await chat_sessions.update_one(
+            {"_id": request.session_id},
+            {"$set": {"title": short_title, "updated_at": time.time()}}
+        )
+    else:
+        await chat_sessions.update_one(
+            {"_id": request.session_id},
+            {"$set": {"updated_at": time.time()}}
+        )
+
     async def event_generator():
+        # 1. 组装输入：将用户提问封装为 HumanMessage 供 Checkpointer 归约保存
         inputs = {
+            "messages": [HumanMessage(content=request.query)],
             "query": request.query,
             "selected_files": request.selected_files or [],
             "target_folder": request.target_folder or "",
-            "intent": "",
-            "retrieved_context": "",
-            "graph_analysis": "",
-            "needs_web_search": False,
-            "web_search_results": "",
-            "final_answer": ""
-        }
-        state = await agent_app.ainvoke(inputs)
-
-        # 硬件级 Token 安全截断保护
-        safe_graph = truncate_to_max_tokens(state.get("graph_analysis") or "", max_tokens=15000)
-        safe_context = truncate_to_max_tokens(state.get("retrieved_context") or "", max_tokens=20000)
-        safe_web = truncate_to_max_tokens(state.get("web_search_results") or "", max_tokens=4000)
-
-        intent = state.get("intent")
-        yield {
-            "event": "meta",
-            "data": json.dumps({"intent": intent, "target_folder": request.target_folder})
+            "force_intent": request.force_intent or ""
         }
 
+        # 2. 用 astream_events 流式跑图：尽早拿到 intent + 流式输出学习答案
+        intent = None
+        meta_sent = False
+        learning_streamed = False
+        async for event in agent_app.astream_events(inputs, config=config, version="v2"):
+            kind = event.get("event")
+            node = (event.get("metadata") or {}).get("langgraph_node")
+
+            # 状态提示：各阶段开始时发 status 事件，前端据此显示进行中状态
+            if kind == "on_chain_start" and node == "retrieve":
+                yield {"event": "status", "data": json.dumps({"status": "🔍 正在检索本地笔记..."})}
+            if kind == "on_chat_model_start" and node == "learning_agent":
+                yield {"event": "status", "data": json.dumps({"status": "🧠 正在思考..."})}
+            if kind == "on_tool_start":
+                yield {"event": "status", "data": json.dumps({"status": "🌐 正在联网搜索..."})}
+
+            # ① router 完成 → 尝试拿 intent（事件结构因版本而异，失败不崩，走兜底）
+            if kind == "on_chain_end" and node == "router" and not meta_sent:
+                out = (event.get("data") or {}).get("output")
+                if isinstance(out, dict):
+                    intent = out.get("intent")
+                elif isinstance(out, str) and out in ("learning", "organize"):
+                    intent = out
+                if intent:
+                    meta_sent = True
+                    yield {"event": "meta", "data": json.dumps({"intent": intent, "target_folder": request.target_folder})}
+
+            # ② 学习节点（及未来整理节点）的模型逐字流 → yield message
+            if kind == "on_chat_model_stream" and node in STREAM_NODES:
+                chunk = (event.get("data") or {}).get("chunk")
+                text = getattr(chunk, "content", "") or ""
+                if text:
+                    learning_streamed = True
+                    yield {"event": "message", "data": json.dumps({"text": text})}
+
+        # 兜底：若没拿到 intent，从 checkpointer 读
+        if intent is None:
+            snap = await agent_app.aget_state(config)
+            intent = (snap.values or {}).get("intent")
+        if not meta_sent and intent:
+            yield {"event": "meta", "data": json.dumps({"intent": intent, "target_folder": request.target_folder})}
+
+        # 学习模式兜底：若没流到任何 token（事件结构不符），从 checkpointer 读完整答案一次性返回
+        if intent == "learning" and not learning_streamed:
+            snap = await agent_app.aget_state(config)
+            msgs = (snap.values or {}).get("messages", [])
+            if msgs:
+                final_text = getattr(msgs[-1], "content", "") or ""
+                if final_text:
+                    yield {"event": "message", "data": json.dumps({"text": final_text})}
+
+        # 3. 整理模式：图已跑完，从 checkpointer 拿 graph_analysis + 历史，再用 DeepSeek 流式生成
         if intent == "organize":
-            # 整理模式：组装图谱上下文
-            user_content = (
-                f"【整理目标】: 文件夹 [{request.target_folder or '选定文件'}]\n"
+            snap = await agent_app.aget_state(config)
+            state_values = snap.values or {}
+            graph_analysis = state_values.get("graph_analysis", "")
+            history_msgs = state_values.get("messages", [])
+            trimmed_history = trim_conversation_history(list(history_msgs[:-1]), max_turns=5)
+            safe_graph = truncate_to_max_tokens(graph_analysis or "", max_tokens=12000)
+            current_prompt = (
+                f"【整理目标】: {request.target_folder or '选定文件'}\n"
                 f"【用户诉求】: {request.query}\n\n"
                 f"{safe_graph}"
             )
             messages = [
                 SystemMessage(content=ORGANIZER_SYSTEM_PROMPT),
-                HumanMessage(content=user_content)
+                *trimmed_history,
+                HumanMessage(content=current_prompt)
             ]
-        else:
-            # 学习模式：组装检索与搜索上下文
-            user_content = (
-                f"【学生提问】: {request.query}\n\n"
-                f"【本地笔记上下文】:\n{safe_context or '无匹配本地笔记'}\n\n"
-                f"【网络参考资料】:\n{safe_web or '未触发网络搜索'}"
+            accumulated_reply = ""
+            async for chunk in organize_llm.astream(messages):
+                if chunk.content:
+                    accumulated_reply += chunk.content
+                    yield {
+                        "event": "message",
+                        "data": json.dumps({"text": chunk.content})
+                    }
+            # 状态固化：将生成的 AIMessage 提交至当前会话的 Checkpoint
+            await agent_app.aupdate_state(
+                config,
+                {"messages": [AIMessage(content=accumulated_reply)]}
             )
-            messages = [
-                SystemMessage(content=TUTOR_SYSTEM_PROMPT),
-                HumanMessage(content=user_content)
-            ]
-
-        # 流式返回：以 json.dumps 打包保护换行符 \n 与空格，防止前端 SSE 丢失格式
-        async for chunk in llm.astream(messages):
-            if chunk.content:
-                yield {
-                    "event": "message",
-                    "data": json.dumps({"text": chunk.content})
-                }
 
     return EventSourceResponse(event_generator())
 

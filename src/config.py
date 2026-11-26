@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     DEEPSEEK_API_KEY: str
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
     DEEPSEEK_MODEL: str = "deepseek-chat"
+  
+    QWEN38MAX_MODEL: str = "qwen3.8-max"
+    QWEN_BASE_URL: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+
+    TAVILY_API_KEY: str = ""   # Tavily 联网搜索 API Key
 
     class Config:
         env_file = ".env"

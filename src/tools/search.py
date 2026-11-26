@@ -1,20 +1,25 @@
-import asyncio
 import logging
-from duckduckgo_search import DDGS
+from langchain_core.tools import tool
+from tavily import TavilyClient
+from src.config import settings
 
 logger = logging.getLogger(__name__)
 
-async def search_web(query: str, max_results: int = 4) -> str:
-    """异步执行 DuckDuckGo 搜索并格式化纯文本输出"""
-    def _sync_ddg():
-        results = []
-        try:
-            with DDGS() as ddgs:
-                for r in ddgs.text(query, max_results=max_results):
-                    results.append(f"标题: {r.get('title')}\n摘要: {r.get('body')}\n链接: {r.get('href')}")
-        except Exception as e:
-            logger.error(f"DuckDuckGo search error: {e}")
-            return ""
-        return "\n\n".join(results)
+@tool
+def web_search(query: str) -> str:
+    """当本地笔记不足以回答、或用户要求联网/最新/来源信息时，搜索网页补充资料。
+    query 是用于搜索引擎的精炼关键词短语。"""
+    try:
+        client = TavilyClient(api_key=settings.TAVILY_API_KEY)
+        response = client.search(query=query, max_results=4, search_depth="basic")
+    except Exception as e:
+        logger.error(f"Tavily search error: {e}")
+        return "⚠️ 搜索服务暂时不可用，请告知用户稍后重试或改用官方来源。"
 
-    return await asyncio.to_thread(_sync_ddg)
+    results = response.get("results", [])
+    if not results:
+        return "未找到相关结果。"
+    return "\n\n".join(
+        f"标题: {r.get('title')}\n内容: {r.get('content')}\n链接: {r.get('url')}"
+        for r in results
+    )

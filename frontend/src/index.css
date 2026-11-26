@@ -1,30 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  --color-obsidian-bg: #1e1e1e;
-  --color-obsidian-card: #252526;
-  --color-obsidian-border: #333333;
-  --color-obsidian-purple: #8b5cf6;
-  --color-obsidian-purple-dim: rgba(139, 92, 246, 0.15);
+  --color-gemini-bg: #131314;
+  --color-gemini-surface: #1e1f20;
+  --color-gemini-surface-variant: #282a2c;
+  --color-gemini-border: #444746;
+  --color-gemini-text: #e3e3e3;
+  --color-gemini-muted: #c4c7c5;
+  --color-gemini-blue: #a8c7fa;
 }
 
 body {
   margin: 0;
-  background-color: #161618;
-  color: #e4e4e7;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #131314;
+  color: #e3e3e3;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Google Sans", sans-serif;
   overflow: hidden;
 }
 
-/* 自定义滚动条 */
+/* Gemini 极简滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2d2d30;
-  border-radius: 3px;
+  background: #37393b;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3e3e42;
+  background: #484b4d;
 }

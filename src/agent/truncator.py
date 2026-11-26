@@ -1,5 +1,7 @@
 import tiktoken
 import logging
+from typing import List
+from langchain_core.messages import BaseMessage, trim_messages
 
 logger = logging.getLogger(__name__)
 

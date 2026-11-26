@@ -11,6 +11,7 @@ db = mongo_client["obsidian_agent"]
 file_registry = db["file_registry"]
 document_parents = db["document_parents"]
 knowledge_edges = db["knowledge_edges"]
+chat_sessions = db["chat_sessions"]  # 管理用户会话元数据（标题、创建时间等）
 
 qdrant_client = AsyncQdrantClient(url=settings.QDRANT_URL)
 COLLECTION_NAME = "obsidian_chunks"
@@ -35,4 +36,5 @@ async def init_databases():
     await knowledge_edges.create_index("from_file")
     await knowledge_edges.create_index("folder")
     await knowledge_edges.create_index([("source_node", 1), ("target_node", 1)])
+    await chat_sessions.create_index("updated_at")
     logger.info("Database connections, collections, and graph indexes initialized.")

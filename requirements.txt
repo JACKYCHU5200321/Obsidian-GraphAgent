@@ -1,8 +1,33 @@
-motor>=3.6.0
-qdrant-client>=1.12.0
-dashscope>=1.20.0
-langchain-text-splitters>=0.3.0
-watchdog>=6.0.0
-pydantic-settings>=2.6.0
-python-dotenv>=1.0.0
-aiofiles>=24.1.0
+# ==============================================================================
+# Obsidian RAG Agent - 后端 Python 依赖清单（版本已锁定，与 venv 实际环境一致）
+# ==============================================================================
+
+# 数据库 / 向量库
+motor==3.7.1
+pymongo==4.17.0
+qdrant-client==1.19.0
+
+# LLM / Agent 框架
+dashscope==1.27.4
+langgraph==1.2.11
+langgraph-checkpoint-mongodb==0.5.0
+langchain-core==1.6.2
+langchain-openai==1.6.2
+langchain-text-splitters==1.1.2
+
+# Web 服务
+fastapi==0.141.1
+uvicorn==0.52.4
+sse-starlette==3.4.11
+
+# 工具库
+pydantic==2.13.5
+pydantic-settings==2.15.0
+python-dotenv==1.2.3
+watchdog==6.0.0
+aiofiles==25.1.0
+networkx==3.6.1
+tiktoken==0.14.0
+tavily-python==0.8.5
+PyYAML==6.0.3
+pathspec==1.1.1
