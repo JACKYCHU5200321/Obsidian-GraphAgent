@@ -106,8 +106,8 @@ async def get_session_history(session_id: str):
 
 @app.get("/api/vault-tree")
 async def get_vault_tree():
-    """返回已同步（synced）的文件和文件夹列表，供前端下拉框选择检索范围。"""
-    cursor = file_registry.find({"sync_status": "synced"})
+    """返回已同步（synced）和部分同步（partial）的文件和文件夹列表，供前端下拉框选择检索范围。"""
+    cursor = file_registry.find({"sync_status": {"$in": ["synced", "partial"]}})
     docs = await cursor.to_list(length=2000)
     folders, files = set(), []
     for doc in docs:

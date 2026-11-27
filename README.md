@@ -138,7 +138,8 @@ npm run dev
 | DASHSCOPE_BASE_HTTP_API_URL | https://dashscope-intl.aliyuncs.com/api/v1 | 国际站/国内站 API 端点 |
 | EMBEDDING_MODEL | text-embedding-v3 | 向量化模型 |
 | VISION_MODEL | qwen-vl-max | 图片解析模型 |
-| QWEN38MAX_MODEL | qwen3.8-max | 学习模式推理模型（Qwen） |
+| LEARNING_MODEL | qwen4-max | 学习模式推理模型（Qwen） |
+| EXTRACTION_MODEL | qwen3.8-flash | 三元组抽取模型（Qwen） |
 | QWEN_BASE_URL | https://dashscope-intl.aliyuncs.com/compatible-mode/v1 | Qwen OpenAI 兼容接口基地址 |
 | DEEPSEEK_API_KEY | sk-xxxxxxxx | DeepSeek 推理密钥 |
 | DEEPSEEK_BASE_URL | https://api.deepseek.com | OpenAI 兼容接口基地址 |

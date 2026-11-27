@@ -27,8 +27,9 @@ class Settings(BaseSettings):
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
     DEEPSEEK_MODEL: str = "deepseek-chat"
 
-    # Qwen（学习模式推理，走 DashScope 的 OpenAI 兼容端点）
-    QWEN38MAX_MODEL: str = "qwen3.8-max"
+    # Qwen（学习模式推理 + 三元组抽取，走 DashScope 的 OpenAI 兼容端点）
+    LEARNING_MODEL: str = "qwen4-max"        # 学习模式主模型
+    EXTRACTION_MODEL: str = "qwen3.7-plus"  # 三元组抽取模型（调用频繁，用轻量省钱的）
     QWEN_BASE_URL: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 
     # Tavily（联网搜索）

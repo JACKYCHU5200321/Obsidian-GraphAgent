@@ -13,7 +13,8 @@ Agent 状态机中枢（LangGraph）：定义「学习 / 整理」两条模式�
 状态通过 MongoDBSaver 持久化到 MongoDB，实现跨请求的会话记忆（续聊能记得上下文）。
 """
 import logging
-from typing import TypedDict, List, Annotated
+from typing import TypedDict, List, Annotated, Literal
+from pydantic import BaseModel
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
@@ -68,7 +69,7 @@ organize_llm = ChatOpenAI(
 
 # learning_llm（Qwen）：学习答疑 + 工具调用，temperature 略高 → 回答更自然
 learning_llm = ChatOpenAI(
-    model=settings.QWEN38MAX_MODEL,
+    model=settings.LEARNING_MODEL,
     openai_api_key=settings.DASHSCOPE_API_KEY,
     openai_api_base=settings.QWEN_BASE_URL,
     temperature=0.5
@@ -76,6 +77,10 @@ learning_llm = ChatOpenAI(
 
 
 # ============ 4. 图节点实现 ============
+class IntentResult(BaseModel):
+    """意图路由结果：intent 只能是 learning 或 organize。"""
+    intent: Literal["learning", "organize"]
+
 async def router_node(state: AgentState) -> dict:
     """意图路由：判断用户这次是「学习提问」还是「整理知识」。
 
@@ -87,22 +92,21 @@ async def router_node(state: AgentState) -> dict:
 
     prompt = (
         "分析用户提问意图。\n"
-        "1. 如果用户针对具体概念提问、单文件答疑、延续上文对话（如'那第二个呢'），返回 'learning'。\n"
-        "2. 如果用户要求总结、查漏补缺或组织全局知识，返回 'organize'。\n"
-        "仅严格输出单词 'learning' 或 'organize'。"
+        "1. 如果用户针对具体概念提问、单文件答疑、延续上文对话（如'那第二个呢'），判定为 'learning'。\n"
+        "2. 如果用户要求总结、查漏补缺或组织全局知识，判定为 'organize'。"
     )
     # 取最新一条用户输入作为判断依据
     latest_query = state.get("query") or (state["messages"][-1].content if state.get("messages") else "")
     target_folder = state.get("target_folder") or ""
     selected_files = state.get("selected_files") or []
 
-    res = await organize_llm.ainvoke([
+    # 用结构化输出（function_calling）：DeepSeek 不支持 JSON mode(response_format)，只支持 tools 方式
+    structured_router = organize_llm.with_structured_output(IntentResult, method="function_calling")
+    result = await structured_router.ainvoke([
         SystemMessage(content=prompt),
         HumanMessage(content=f"选定文件夹: {target_folder}\n文件数: {len(selected_files)}\n用户最新输入: {latest_query}")
     ])
-    intent = res.content.strip().lower()
-    # 兜底：模型没按格式输出 learning 时默认走 organize
-    return {"intent": "learning" if "learning" in intent else "organize"}
+    return {"intent": result.intent}
 
 async def retrieve_node(state: AgentState) -> dict:
     """本地向量检索：把用户问题转成向量，在 Qdrant 里找最相关的笔记片段（这一步不是 LLM 做的）。"""

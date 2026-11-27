@@ -443,7 +443,7 @@ export default function App() {
                 {/* assistant 消息顶部的模式徽章 */}
                 {m.role === 'assistant' && m.intent && (
                   <span className="inline-block text-[11px] font-medium tracking-wide text-[#a8c7fa] mb-1.5 px-2 py-0.5 rounded-md bg-[#1e1f20] border border-[#444746]/30">
-                    {m.intent === 'organize' ? '🕸️笔记整理模式(DeepSeek v4)' : '🧠联网&学习模式(Qwen 3.8 Max)'}
+                    {m.intent === 'organize' ? '🕸️笔记整理模式(DeepSeek v4)' : '🧠联网&学习模式(Qwen 4 Max)'}
                   </span>
                 )}
 

@@ -12,6 +12,7 @@ import dashscope
 from dashscope import MultiModalConversation
 from pathlib import Path
 from src.config import settings
+from src.retry import retry_async
 
 logger = logging.getLogger(__name__)
 dashscope.api_key = settings.DASHSCOPE_API_KEY
@@ -33,9 +34,10 @@ def find_image_file(vault_path: Path, current_file_path: Path, img_filename: str
             return match
     return None
 
-async def describe_image_with_qwen(image_path: Path) -> str:
-    """异步调用 Qwen-VL-Max 解析图片，返回文字描述（失败返回空串）。"""
+async def describe_image_with_qwen(image_path: Path) -> str | None:
+    """异步调用 Qwen-VL-Max 解析图片，返回文字描述；重试耗尽仍失败则返回 None。"""
     def _call_qwen():
+        # 内部不再吞异常：失败直接抛出，交给外层 retry_async 重试
         with open(image_path, "rb") as f:
             b64_img = base64.b64encode(f.read()).decode("utf-8")
         mime_type = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
@@ -51,21 +53,25 @@ async def describe_image_with_qwen(image_path: Path) -> str:
             }
         ]
         response = MultiModalConversation.call(model=settings.VISION_MODEL, messages=messages, api_key=settings.DASHSCOPE_API_KEY)
-        if response.status_code == 200:
-            return response.output.choices[0].message.content[0]["text"]
-        else:
-            logger.error(f"DashScope Qwen-VL Error: {response.code} - {response.message}")
-            return ""
+        if response.status_code != 200:
+            raise RuntimeError(f"DashScope Qwen-VL Error: <{response.code}> {response.message}")
+        return response.output.choices[0].message.content[0]["text"]
 
-    # MultiModalConversation 是同步阻塞 API，丢线程池执行，避免卡住事件循环
-    return await asyncio.to_thread(_call_qwen)
+    try:
+        # 重试包裹：外部调用抖动时自动重试（MultiModalConversation 是同步阻塞 API，丢线程池执行）
+        return await retry_async(lambda: asyncio.to_thread(_call_qwen))
+    except Exception as e:
+        # 重试耗尽仍失败：返回 None 表示「失败」，让上层标记 partial 以便下次补回
+        logger.error(f"Failed to describe image via Qwen-VL (after retries): {e}")
+        return None
 
-async def hydrate_markdown_images(content: str, file_path: Path, vault_path: Path) -> tuple[str, bool]:
+async def hydrate_markdown_images(content: str, file_path: Path, vault_path: Path) -> tuple[str, bool, bool]:
     """扫描笔记里的图片引用，把 AI 描述作为 blockquote 注入正文（只改内存，不写回原文件）。
 
-    返回 (注入后的内容, 是否含图片)。
+    返回 (注入后的内容, 是否含图片, 是否有图片解析失败)。
     """
     has_image = False
+    vision_failed = False
     img_matches = []
 
     # 收集两种语法的图片引用（原始标签 + 文件名）
@@ -75,7 +81,7 @@ async def hydrate_markdown_images(content: str, file_path: Path, vault_path: Pat
         img_matches.append((m.group(0), m.group(1)))
 
     if not img_matches:
-        return content, False
+        return content, False, False
 
     new_content = content
     for raw_tag, img_name in img_matches:
@@ -88,5 +94,7 @@ async def hydrate_markdown_images(content: str, file_path: Path, vault_path: Pat
                 injection = f"\n> **[AI图片解析]**: {desc}\n"
                 # 在图片语法正下方注入 blockquote 描述
                 new_content = new_content.replace(raw_tag, f"{raw_tag}{injection}")
+            else:
+                vision_failed = True  # 有图但解析失败
 
-    return new_content, has_image
+    return new_content, has_image, vision_failed

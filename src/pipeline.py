@@ -24,6 +24,7 @@ from src.vision import hydrate_markdown_images
 from src.chunker import split_markdown_parent_child
 from src.privacy import privacy_filter
 from src.extractor import extract_triplets_with_qwen
+from src.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,8 @@ async def get_embeddings(texts: list[str], batch_size: int = 10) -> list[list[fl
                 raise RuntimeError(f"DashScope Embedding Error: <{resp.code}> {resp.message}")
         return all_embeddings
 
-    return await asyncio.to_thread(_call_all_batches)
+    # 用 retry_async 包裹：外部调用抖动时自动重试，重试耗尽才真正抛错
+    return await retry_async(lambda: asyncio.to_thread(_call_all_batches))
 
 async def purge_file_data(rel_path_str: str):
     """级联删除某文件的所有检索数据（父块、三元组、向量）。
@@ -131,7 +133,7 @@ async def process_file_pipeline(rel_path_str: str):
             )
 
             # 4. 图片 AI 解析：把笔记里的图片转成文字描述注入正文（只改内存，不写回原文件）
-            hydrated_content, has_image = await hydrate_markdown_images(raw_content, full_path, vault_path)
+            hydrated_content, has_image, vision_failed = await hydrate_markdown_images(raw_content, full_path, vault_path)
 
             # 5. 父子切块：父块按标题（大上下文）、子块 300 字（精准检索）
             parents, children = split_markdown_parent_child(hydrated_content, rel_path_str)
@@ -168,8 +170,12 @@ async def process_file_pipeline(rel_path_str: str):
             # 7. 抽取知识三元组（GraphRAG 的边）持久化到 knowledge_edges
             folder_str = str(Path(rel_path_str).parent).replace("\\", "/")
             all_edges = []
+            extraction_failed = False
             for p in parents:
                 triplets = await extract_triplets_with_qwen(p["full_context"])
+                if triplets is None:
+                    extraction_failed = True  # 重试耗尽仍失败，标记为部分失败
+                    continue
                 for t in triplets:
                     # 只保留三要素（source/relation/target）齐全的三元组
                     if t.get("source") and t.get("target") and t.get("relation"):
@@ -185,8 +191,9 @@ async def process_file_pipeline(rel_path_str: str):
                 await knowledge_edges.insert_many(all_edges)
                 logger.info(f"Solidified {len(all_edges)} knowledge edges for: {rel_path_str}")
 
-            # 8. 全部成功 → 标记 synced（记录 mtime，供增量扫描判断后续是否要重跑）
+            # 8. 标记状态：抽取/视觉有部分失败 → partial（下次扫描会重跑补齐），否则 synced
             stat = full_path.stat()
+            status = "partial" if (vision_failed or extraction_failed) else "synced"
             await file_registry.update_one(
                 {"_id": rel_path_str},
                 {
@@ -195,7 +202,7 @@ async def process_file_pipeline(rel_path_str: str):
                         "folder_path": folder_str,
                         "file_ext": full_path.suffix,
                         "last_modified": stat.st_mtime,
-                        "sync_status": "synced"
+                        "sync_status": status
                     }
                 },
                 upsert=True
