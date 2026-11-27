@@ -1,20 +1,36 @@
+"""
+FastAPI 后端服务：提供会话管理 + 核心对话（SSE 流式）接口。
+
+对外接口：
+- POST   /api/sessions：新建会话
+- GET    /api/sessions：列出会话
+- DELETE /api/sessions/{id}：删除会话
+- GET    /api/sessions/{id}/history：拉取会话历史
+- GET    /api/vault-tree：返回仓库目录树（供前端选择检索范围）
+- POST   /api/chat：核心对话（SSE 流式，边生成边推送给前端）
+
+对话接口用 astream_events 流式跑图，向推送三种事件：
+- meta：意图（学习/整理），前端据此显示模式徽章；
+- status：进行中状态提示（检索/思考/搜索）；
+- message：答案文本（逐字流）。
+"""
 import uuid
 import time
 import json
 from typing import List, Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.config import settings
-from src.db import file_registry, chat_sessions, init_databases
+from src.db import file_registry, chat_sessions
 from src.agent.workflow import agent_app, organize_llm, trim_conversation_history
 from src.agent.truncator import truncate_to_max_tokens
 
 app = FastAPI(title="Obsidian RAG Agent", version="2.1.0")
 
+# 允许前端跨域访问（本地开发前端跑在 5173 端口）
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -23,6 +39,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ---- 请求模型 ----
 class ChatRequest(BaseModel):
     session_id: str                      # 必选：会话 thread_id
     query: str
@@ -43,7 +60,7 @@ STREAM_NODES = {"learning_agent"}
 
 @app.post("/api/sessions")
 async def create_session(req: CreateSessionRequest):
-    """新建对话窗口"""
+    """新建对话窗口，返回会话文档（含生成的 session_id）。"""
     session_id = str(uuid.uuid4())
     session_doc = {
         "_id": session_id,
@@ -56,26 +73,31 @@ async def create_session(req: CreateSessionRequest):
 
 @app.get("/api/sessions")
 async def list_sessions():
-    """获取所有历史会话列表（按时间倒序）"""
+    """获取所有历史会话列表（按更新时间倒序）。"""
     cursor = chat_sessions.find({}).sort("updated_at", -1)
     sessions = await cursor.to_list(length=100)
     return sessions
 
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str):
-    """删除指定会话"""
+    """删除指定会话。"""
     await chat_sessions.delete_one({"_id": session_id})
     return {"status": "success"}
 
 @app.get("/api/sessions/{session_id}/history")
 async def get_session_history(session_id: str):
-    """从 Checkpointer 中拉取特定会话的全部历史对话记录"""
+    """从 LangGraph 的 Checkpointer 里拉取指定会话的全部历史消息（按 user/assistant 归类）。"""
     config = {"configurable": {"thread_id": session_id}}
     state_snapshot = await agent_app.aget_state(config)
-    
+
     history = []
     if state_snapshot and state_snapshot.values.get("messages"):
         for m in state_snapshot.values["messages"]:
+            # 跳过工具消息和「工具调用」消息：它们是 ReAct 循环的中间产物，不是真正的对话内容
+            if isinstance(m, ToolMessage):
+                continue
+            if isinstance(m, AIMessage) and getattr(m, "tool_calls", None):
+                continue
             history.append({
                 "role": "user" if isinstance(m, HumanMessage) else "assistant",
                 "content": m.content
@@ -84,6 +106,7 @@ async def get_session_history(session_id: str):
 
 @app.get("/api/vault-tree")
 async def get_vault_tree():
+    """返回已同步（synced）的文件和文件夹列表，供前端下拉框选择检索范围。"""
     cursor = file_registry.find({"sync_status": "synced"})
     docs = await cursor.to_list(length=2000)
     folders, files = set(), []
@@ -99,8 +122,8 @@ async def get_vault_tree():
 @app.post("/api/chat")
 async def chat_stream(request: ChatRequest):
     config = {"configurable": {"thread_id": request.session_id}}
-    
-    # 自动更新会话标题（若为第一条消息，用前 16 个字作为会话名）
+
+    # 自动更新会话标题：若还是默认名（第一条消息），用前 16 个字作为会话名
     session = await chat_sessions.find_one({"_id": request.session_id})
     if session and session.get("title") == "新建知识会话":
         short_title = request.query[:16] + ("..." if len(request.query) > 16 else "")
@@ -115,7 +138,7 @@ async def chat_stream(request: ChatRequest):
         )
 
     async def event_generator():
-        # 1. 组装输入：将用户提问封装为 HumanMessage 供 Checkpointer 归约保存
+        # 1. 组装输入：把用户提问封装为 HumanMessage，其余字段交给状态机
         inputs = {
             "messages": [HumanMessage(content=request.query)],
             "query": request.query,
@@ -140,7 +163,7 @@ async def chat_stream(request: ChatRequest):
             if kind == "on_tool_start":
                 yield {"event": "status", "data": json.dumps({"status": "🌐 正在联网搜索..."})}
 
-            # ① router 完成 → 尝试拿 intent（事件结构因版本而异，失败不崩，走兜底）
+            # ① router 完成 → 尝试拿 intent（事件结构因版本而异，失败不崩，走下方兜底）
             if kind == "on_chain_end" and node == "router" and not meta_sent:
                 out = (event.get("data") or {}).get("output")
                 if isinstance(out, dict):
@@ -159,7 +182,7 @@ async def chat_stream(request: ChatRequest):
                     learning_streamed = True
                     yield {"event": "message", "data": json.dumps({"text": text})}
 
-        # 兜底：若没拿到 intent，从 checkpointer 读
+        # 兜底：若没拿到 intent，从 checkpointer 读并补发 meta
         if intent is None:
             snap = await agent_app.aget_state(config)
             intent = (snap.values or {}).get("intent")
@@ -175,7 +198,7 @@ async def chat_stream(request: ChatRequest):
                 if final_text:
                     yield {"event": "message", "data": json.dumps({"text": final_text})}
 
-        # 3. 整理模式：图已跑完，从 checkpointer 拿 graph_analysis + 历史，再用 DeepSeek 流式生成
+        # 3. 整理模式：图已跑完（graph_analysis 已生成），从 checkpointer 拿结果，再用 DeepSeek 流式生成答案
         if intent == "organize":
             snap = await agent_app.aget_state(config)
             state_values = snap.values or {}
@@ -201,7 +224,7 @@ async def chat_stream(request: ChatRequest):
                         "event": "message",
                         "data": json.dumps({"text": chunk.content})
                     }
-            # 状态固化：将生成的 AIMessage 提交至当前会话的 Checkpoint
+            # 状态固化：整理模式的答案在服务端生成，需手动写回 Checkpoint
             await agent_app.aupdate_state(
                 config,
                 {"messages": [AIMessage(content=accumulated_reply)]}

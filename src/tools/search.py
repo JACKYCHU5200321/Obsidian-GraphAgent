@@ -1,3 +1,9 @@
+"""
+联网搜索工具：用 Tavily 搜索网页，暴露成 LangChain @tool 供 LLM 自主调用。
+
+docstring 就是模型判断「何时该调这个工具」的依据；返回明确的结果/错误文本，
+模型据此决定是否继续、以及怎么跟用户解释（失败时不会傻乎乎反复换词重试）。
+"""
 import logging
 from langchain_core.tools import tool
 from tavily import TavilyClient
@@ -11,8 +17,11 @@ def web_search(query: str) -> str:
     query 是用于搜索引擎的精炼关键词短语。"""
     try:
         client = TavilyClient(api_key=settings.TAVILY_API_KEY)
+        # search_depth="basic"：快速便宜；max_results=4：控制返回量，避免上下文过载
         response = client.search(query=query, max_results=4, search_depth="basic")
     except Exception as e:
+        # 失败返回明确的错误信息（而不是空串），让模型知道「是服务挂了」而不是「没搜到」，
+        # 从而直接告知用户，而不是反复换关键词空转重试。
         logger.error(f"Tavily search error: {e}")
         return "⚠️ 搜索服务暂时不可用，请告知用户稍后重试或改用官方来源。"
 
