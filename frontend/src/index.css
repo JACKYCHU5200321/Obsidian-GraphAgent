@@ -1,35 +1,113 @@
 /* 引入 Tailwind CSS v4 */
 @import "tailwindcss";
 
-/* 主题变量：Gemini 风格暗色配色（想换品牌色时统一改这里即可） */
-@theme {
-  --color-gemini-bg: #131314;              /* 主背景 */
-  --color-gemini-surface: #1e1f20;         /* 卡片/输入框表面 */
-  --color-gemini-surface-variant: #282a2c; /* 悬停/次级表面 */
-  --color-gemini-border: #444746;          /* 边框 */
-  --color-gemini-text: #e3e3e3;            /* 主文字 */
-  --color-gemini-muted: #c4c7c5;           /* 次级文字 */
-  --color-gemini-blue: #a8c7fa;            /* 强调色（蓝） */
+/* ============================================================================
+   设计 token（Gemini 网页版质感 + 液态玻璃悬浮侧栏）
+   - 所有色值集中在 :root / [data-theme] 两套里，方便后续微调
+   - 玻璃面板用 .glass-panel 类
+   ============================================================================ */
+
+/* 深色主题（默认，曜石黑 + 深靛蓝/暗紫光斑） */
+:root,
+[data-theme="dark"] {
+  --bg: #131314;
+  --surface: #1e1f20;
+  --surface-2: #282a2c;
+  --surface-3: #333537;
+  --border: #444746;
+  --text: #e3e3e3;
+  --text-bright: #f0f4f9;
+  --text-muted: #c4c7c5;
+  --text-dim: #8e918f;
+  --accent-blue: #a8c7fa;
+  --accent-purple: #d4b8ff;
+  --accent-green: #b7e1cd;
+  --accent-amber: #fdd663;
+  --accent-rose: #fda4af;
+
+  /* 液态玻璃（更透明 + 强模糊） */
+  --glass-bg: rgba(26, 28, 32, 0.45);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.4);
+
+  /* 背景弥散光斑（分布在左右两侧） */
+  --blob-1: rgba(66, 99, 235, 0.20);
+  --blob-2: rgba(124, 58, 237, 0.18);
+  --blob-3: rgba(34, 211, 238, 0.10);
 }
 
-/* 全局基础样式 */
+/* 浅色主题（低饱和冷色 + 冰蓝/淡紫/微青光斑） */
+[data-theme="light"] {
+  --bg: #f0f4f9;
+  --surface: #ffffff;
+  --surface-2: #f5f8fb;
+  --surface-3: #e6ebf2;
+  --border: #dce3ec;
+  --text: #1f2937;
+  --text-bright: #111827;
+  --text-muted: #475569;
+  --text-dim: #94a3b8;
+  --accent-blue: #4d6bfe;
+  --accent-purple: #7c3aed;
+  --accent-green: #059669;
+  --accent-amber: #d97706;
+  --accent-rose: #e11d48;
+
+  /* 液态玻璃（更通透的白色） */
+  --glass-bg: rgba(255, 255, 255, 0.38);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.5);
+
+  /* 背景弥散光斑（分布在左右两侧，略微提高可见度） */
+  --blob-1: rgba(66, 133, 244, 0.24);
+  --blob-2: rgba(155, 114, 203, 0.20);
+  --blob-3: rgba(34, 211, 238, 0.16);
+}
+
 body {
   margin: 0;
-  background-color: #131314;
-  color: #e3e3e3;
+  background-color: var(--bg);
+  /* 弥散光斑（Mesh Gradient）：特意往左右两侧边缘分布，让悬浮玻璃有东西可透 */
+  background-image:
+    radial-gradient(circle at 0% 18%, var(--blob-1), transparent 50%),
+    radial-gradient(circle at 100% 82%, var(--blob-2), transparent 50%),
+    radial-gradient(circle at 100% 12%, var(--blob-3), transparent 45%);
+  background-attachment: fixed;
+  color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Google Sans", sans-serif;
   overflow: hidden;   /* 禁止页面整体滚动，滚动交给内部消息区 */
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Gemini 极简滚动条 */
+/* 液态玻璃面板：半透明 + 高通透模糊 + 极细描边 + 内阴影高光 */
+.glass-panel {
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 12px 40px -12px rgba(0, 0, 0, 0.28);
+}
+
+/* 输入框聚焦光晕：蓝紫微渐变（Gemini 式点缀） */
+.input-glow {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.input-glow:focus-within {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--accent-blue) 55%, var(--accent-purple)),
+    0 4px 24px color-mix(in srgb, var(--accent-blue) 18%, transparent);
+}
+
+/* 极简滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #37393b;
+  background: var(--surface-3);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #484b4d;
+  background: var(--border);
 }

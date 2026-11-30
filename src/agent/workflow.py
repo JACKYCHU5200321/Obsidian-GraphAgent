@@ -41,6 +41,7 @@ class AgentState(TypedDict):
     target_folder: str                                    # 用户选定的目标文件夹（可空）
     intent: str                                           # 路由结果：learning / organize
     force_intent: str                                     # 前端手动指定的模式（非空则跳过 LLM 路由）
+    skip_retrieval: bool                                  # 是否跳过本地检索（直接问答）
     retrieved_context: str                                # 本地向量检索到的笔记上下文
     graph_analysis: str                                   # 整理模式的图谱拓扑简报
 
@@ -131,14 +132,19 @@ async def learning_agent_node(state: AgentState) -> dict:
     该节点会在 ReAct 循环里被多次调用：第一次可能返回工具调用（tool_calls），
     ToolNode 执行工具后再次进入本节点，模型结合工具结果生成最终回答。
     """
-    # 检索到的本地笔记（截断到 15000 token，防上下文过载）
-    retrieved = truncate_to_max_tokens(
-        state.get("retrieved_context") or "未匹配到特定本地切片", max_tokens=15000
-    )
     # 只带最近 5 轮历史，避免 token 爆炸
     history = trim_conversation_history(list(state["messages"]), max_turns=5)
+
+    # 组装系统提示：跳过检索时用纯提示词，否则追加「本地笔记参考」
+    system_content = LEARNING_SYSTEM_PROMPT
+    if not state.get("skip_retrieval"):
+        retrieved = truncate_to_max_tokens(
+            state.get("retrieved_context") or "未匹配到特定本地切片", max_tokens=15000
+        )
+        system_content += f"\n\n【本地笔记参考】:\n{retrieved}"
+
     messages = [
-        SystemMessage(content=LEARNING_SYSTEM_PROMPT + f"\n\n【本地笔记参考】:\n{retrieved}"),
+        SystemMessage(content=system_content),
         *history,
     ]
     res = await learning_llm_with_tools.ainvoke(messages)
@@ -169,11 +175,18 @@ workflow.add_node("organize_graph", organize_node)
 
 # 边的编排
 workflow.add_edge(START, "router")
-# 路由分支：learning → 检索；organize → 图谱分析
+# 路由分支：organize → 图谱分析；learning + 不检索 → 直接进学习节点；learning + 检索 → 先检索
+def route_after_router(state):
+    if state.get("intent") == "organize":
+        return "organize_graph"
+    if state.get("skip_retrieval"):
+        return "learning_agent"
+    return "retrieve"
+
 workflow.add_conditional_edges(
     "router",
-    lambda state: state["intent"],
-    {"learning": "retrieve", "organize": "organize_graph"}
+    route_after_router,
+    {"retrieve": "retrieve", "learning_agent": "learning_agent", "organize_graph": "organize_graph"}
 )
 workflow.add_edge("retrieve", "learning_agent")
 # ReAct 循环：模型返回工具调用 → 走 tools 执行；否则 → 结束

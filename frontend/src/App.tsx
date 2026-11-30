@@ -13,7 +13,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Send, Sparkles, FileText, Brain, Network,
   User, RefreshCw, Layers, Copy, Check,
-  PanelLeft, Plus, Trash2, MessageSquare
+  PanelLeft, PanelRight, Plus, Trash2, MessageSquare, Sun, Moon
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -49,14 +49,26 @@ export default function App() {
 
   // ---- 消息与输入状态 ----
   const [messages, setMessages] = useState<Message[]>([]);
+  // 主题：深色/浅色（默认深色，localStorage 记住选择）
+  const [theme, setTheme] = useState<'dark' | 'light'>(
+    (localStorage.getItem('theme') as 'dark' | 'light') || 'dark'
+  );
+
+  // 应用主题到 <html data-theme> 并持久化
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
+  }, [theme]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');   // 进行中状态提示（检索/思考/搜索）
+  const [sources, setSources] = useState<string[]>([]);   // 本次检索命中的笔记路径（右侧面板）
+  const [contextOpen, setContextOpen] = useState(true);   // 右侧上下文面板是否展开
   const [copiedCodeIdx, setCopiedCodeIdx] = useState<string | null>(null);  // 记录被复制的代码块，用于显示「已复制」反馈
 
   // ---- 上下文选择 ----
   const [vaultTree, setVaultTree] = useState<VaultTree>({ folders: [], files: [] });
-  const [scopeType, setScopeType] = useState<'all' | 'folder' | 'file'>('all');
+  const [scopeType, setScopeType] = useState<'all' | 'folder' | 'file' | 'none'>('all');
   const [selectedFolder, setSelectedFolder] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [modeOverride, setModeOverride] = useState<'auto' | 'learning' | 'organize'>('auto');
@@ -211,9 +223,9 @@ export default function App() {
           return (
             <span
               key={index}
-              className="inline-flex items-center gap-1 px-2 py-0.5 my-0.5 rounded-full text-xs font-medium bg-[#282a2c] text-[#a8c7fa] border border-[#444746]/40 hover:bg-[#333537] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 my-0.5 rounded-full text-xs font-medium bg-[var(--surface-2)] text-[var(--accent-blue)] border border-[var(--border)]/40 hover:bg-[var(--surface-3)] transition-colors cursor-pointer"
             >
-              <FileText className="w-3 h-3 text-[#a8c7fa]" />
+              <FileText className="w-3 h-3 text-[var(--accent-blue)]" />
               {title}
             </span>
           );
@@ -243,7 +255,8 @@ export default function App() {
       query: userText,
       target_folder: scopeType === 'folder' ? selectedFolder : "",
       selected_files: scopeType === 'file' && selectedFile ? [selectedFile] : [],
-      force_intent: modeOverride === 'auto' ? null : modeOverride
+      force_intent: modeOverride === 'auto' ? null : modeOverride,
+      skip_retrieval: scopeType === 'none'
     };
 
     // 先插入用户消息 + 空的 assistant 占位（后续用流式内容填充它）
@@ -254,6 +267,7 @@ export default function App() {
     ]);
     setLoading(true);
     setStatus('');
+    setSources([]);
 
     try {
       const response = await fetch(`${API_BASE}/api/chat`, {
@@ -285,6 +299,10 @@ export default function App() {
 
             try {
               const parsed = JSON.parse(dataStr);
+              if (parsed.sources) {         // context 事件 → 更新检索命中的笔记
+                setSources(parsed.sources);
+                continue;
+              }
               if (parsed.status) {          // 状态事件 → 更新进行中提示
                 setStatus(parsed.status);
                 continue;
@@ -333,29 +351,55 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-full bg-[#131314] text-[#e3e3e3] overflow-hidden">
+    <div
+      className="h-screen w-full text-[var(--text)] overflow-hidden"
+      onMouseDown={() => { setIsSidebarOpen(false); setContextOpen(false); }}
+    >
+
+      {/* 左侧极简按键栏（悬浮，参考 Gemini） */}
+      <nav
+        className="fixed left-4 top-4 z-50 flex flex-col items-center gap-1 glass-panel rounded-2xl p-1.5"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} title={isSidebarOpen ? '收起聊天历史' : '展开聊天历史'} className="p-2 rounded-xl hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors">
+          <PanelLeft className="w-4 h-4" />
+        </button>
+        <button onClick={createNewSession} title="新建对话" className="p-2 rounded-xl hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors">
+          <Plus className="w-4 h-4" />
+        </button>
+        <button onClick={() => setContextOpen(!contextOpen)} title={contextOpen ? '收起上下文卡片' : '展开上下文卡片'} className="p-2 rounded-xl hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors">
+          <PanelRight className="w-4 h-4" />
+        </button>
+        <button onClick={fetchVaultTree} title="刷新目录树" className="p-2 rounded-xl hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors">
+          <RefreshCw className="w-4 h-4" />
+        </button>
+        <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'} className="p-2 rounded-xl hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors">
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+      </nav>
 
       {/* 1. 左侧历史记录侧边栏 (Gemini Drawer) */}
       <aside
-        className={`${
-          isSidebarOpen ? 'w-64 border-r border-[#444746]/40' : 'w-0 border-none'
-        } bg-[#1e1f20] flex flex-col transition-all duration-300 ease-in-out overflow-hidden shrink-0 z-20`}
+        className={`fixed left-[72px] top-4 bottom-4 w-64 glass-panel rounded-[20px] z-40 flex flex-col overflow-hidden transition-all duration-300 ease-out ${
+          isSidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-[130%] opacity-0 pointer-events-none'
+        }`}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         {/* 新建会话按钮区 */}
         <div className="p-3">
           <button
             onClick={createNewSession}
-            className="w-full flex items-center justify-between py-2.5 px-3.5 bg-[#282a2c] hover:bg-[#333537] text-xs font-medium text-[#e3e3e3] rounded-2xl border border-[#444746]/30 transition-all shadow-sm group"
+            className="w-full flex items-center justify-between py-2.5 px-3.5 bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text)] rounded-2xl border border-[var(--border)]/30 transition-all shadow-sm group"
           >
             <span className="flex items-center gap-2">
-              <Plus className="w-4 h-4 text-[#a8c7fa] group-hover:scale-110 transition-transform" />
+              <Plus className="w-4 h-4 text-[var(--accent-blue)] group-hover:scale-110 transition-transform" />
               新建对话
             </span>
-            <span className="text-[10px] text-[#8e918f] bg-[#1e1f20] px-1.5 py-0.5 rounded">New</span>
+            <span className="text-[10px] text-[var(--text-dim)] bg-[var(--surface)] px-1.5 py-0.5 rounded">New</span>
           </button>
         </div>
 
-        <div className="px-3 pb-1.5 text-[11px] font-medium text-[#8e918f]">历史记录</div>
+        <div className="px-3 pb-1.5 text-[11px] font-medium text-[var(--text-dim)]">历史记录</div>
 
         {/* 历史会话列表：点击切换，悬停显示删除按钮 */}
         <div className="flex-1 overflow-y-auto px-2 space-y-1">
@@ -365,18 +409,18 @@ export default function App() {
               onClick={() => switchSession(s._id)}
               className={`group flex items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer text-xs transition-all ${
                 currentSessionId === s._id
-                  ? 'bg-[#282a2c] text-[#a8c7fa] font-medium border border-[#444746]/50 shadow-sm'
-                  : 'text-[#c4c7c5] hover:bg-[#282a2c]/60'
+                  ? 'bg-[var(--surface-2)] text-[var(--accent-blue)] font-medium border border-[var(--border)]/50 shadow-sm'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)]/60'
               }`}
             >
               <div className="flex items-center gap-2 truncate flex-1 mr-1">
-                <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${currentSessionId === s._id ? 'text-[#a8c7fa]' : 'text-[#8e918f]'}`} />
+                <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${currentSessionId === s._id ? 'text-[var(--accent-blue)]' : 'text-[var(--text-dim)]'}`} />
                 <span className="truncate">{s.title || "未命名会话"}</span>
               </div>
               <button
                 onClick={(e) => deleteSession(e, s._id)}
                 title="删除会话"
-                className="opacity-0 group-hover:opacity-100 p-1 text-[#8e918f] hover:text-rose-400 hover:bg-[#1e1f20] rounded-md transition-all shrink-0"
+                className="opacity-0 group-hover:opacity-100 p-1 text-[var(--text-dim)] hover:text-rose-400 hover:bg-[var(--surface)] rounded-md transition-all shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -386,42 +430,18 @@ export default function App() {
       </aside>
 
       {/* 2. 右侧主交互区 */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
-
-        {/* 顶部轻量标头：收起侧栏按钮 + 产品名 + 刷新目录树 */}
-        <header className="px-4 py-3 flex items-center justify-between border-b border-[#282a2c]/60 bg-[#131314]/80 backdrop-blur-md z-10">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              title={isSidebarOpen ? "收起侧边栏" : "展开侧边栏"}
-              className="p-1.5 rounded-lg hover:bg-[#282a2c] text-[#c4c7c5] hover:text-[#f0f4f9] transition-colors"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
-            <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#1b2b48] to-[#2b1f48] border border-[#a8c7fa]/30 flex items-center justify-center">
-              <Sparkles className="w-3.5 h-3.5 text-[#a8c7fa]" />
-            </div>
-            <span className="font-medium text-sm tracking-wide text-[#e3e3e3]">CogniDuo</span>
-          </div>
-          <button
-            onClick={fetchVaultTree}
-            title="重新同步 Vault 目录树"
-            className="p-1.5 rounded-full hover:bg-[#282a2c] text-[#c4c7c5] transition-colors"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </header>
+      <div className="h-full flex flex-col min-w-0 max-w-4xl mx-auto w-full pt-4">
 
         {/* 消息滚动流 */}
         <main className="flex-1 overflow-y-auto px-4 md:px-8 py-6 space-y-6">
           {/* 空状态：没有消息时显示欢迎提示 */}
           {messages.length === 0 && (
             <div className="h-full flex flex-col items-center justify-center text-center select-none pb-12">
-              <div className="w-12 h-12 rounded-2xl bg-[#1e1f20] border border-[#444746]/40 flex items-center justify-center mb-3 shadow-lg">
-                <Sparkles className="w-6 h-6 text-[#a8c7fa]" />
+              <div className="w-12 h-12 rounded-2xl bg-[var(--surface)] border border-[var(--border)]/40 flex items-center justify-center mb-3 shadow-lg">
+                <Sparkles className="w-6 h-6 text-[var(--accent-blue)]" />
               </div>
-              <h2 className="text-lg font-medium text-[#e3e3e3]">尽管发问吧！</h2>
-              <p className="text-xs text-[#8e918f] max-w-sm mt-1">在下方选定笔记范围，进行深度答疑或自动查漏补缺与构建双链。</p>
+              <h2 className="text-lg font-medium text-[var(--text)]">尽管发问吧！</h2>
+              <p className="text-xs text-[var(--text-dim)] max-w-sm mt-1">在下方选定笔记范围，进行深度答疑或自动查漏补缺与构建双链。</p>
             </div>
           )}
 
@@ -430,27 +450,27 @@ export default function App() {
             <div key={idx} className="flex gap-3 max-w-4xl mx-auto">
               {/* 头像：assistant 用 Sparkles，user 用 User */}
               {m.role === 'assistant' ? (
-                <div className="w-7 h-7 rounded-full bg-[#1e1f20] border border-[#444746]/40 flex items-center justify-center shrink-0 mt-1">
-                  <Sparkles className="w-4 h-4 text-[#a8c7fa]" />
+                <div className="w-7 h-7 rounded-full bg-[var(--surface)] border border-[var(--border)]/40 flex items-center justify-center shrink-0 mt-1">
+                  <Sparkles className="w-4 h-4 text-[var(--accent-blue)]" />
                 </div>
               ) : (
-                <div className="w-7 h-7 rounded-full bg-[#282a2c] flex items-center justify-center shrink-0 mt-1">
-                  <User className="w-4 h-4 text-[#c4c7c5]" />
+                <div className="w-7 h-7 rounded-full bg-[var(--surface-2)] flex items-center justify-center shrink-0 mt-1">
+                  <User className="w-4 h-4 text-[var(--text-muted)]" />
                 </div>
               )}
 
               <div className="flex-1 min-w-0">
                 {/* assistant 消息顶部的模式徽章 */}
                 {m.role === 'assistant' && m.intent && (
-                  <span className="inline-block text-[11px] font-medium tracking-wide text-[#a8c7fa] mb-1.5 px-2 py-0.5 rounded-md bg-[#1e1f20] border border-[#444746]/30">
+                  <span className={`inline-block text-[11px] font-medium tracking-wide mb-1.5 px-2 py-0.5 rounded-md border ${m.intent === 'organize' ? 'text-[var(--accent-purple)] bg-[var(--accent-purple)]/10 border-[var(--accent-purple)]/30' : 'text-[var(--accent-blue)] bg-[var(--accent-blue)]/10 border-[var(--accent-blue)]/30'}`}>
                     {m.intent === 'organize' ? '🕸️笔记整理模式(DeepSeek v4)' : '🧠联网&学习模式(Qwen 4 Max)'}
                   </span>
                 )}
 
-                <div className="text-sm leading-relaxed text-[#e3e3e3]">
+                <div className="text-sm leading-relaxed text-[var(--text)]">
                   {/* 用户消息：纯文本气泡 */}
                   {m.role === 'user' ? (
-                    <div className="inline-block bg-[#1e1f20] px-4 py-2.5 rounded-2xl border border-[#444746]/30 text-[#e3e3e3] whitespace-pre-wrap">
+                    <div className="inline-block bg-[var(--surface)] px-4 py-2.5 rounded-2xl border border-[var(--border)]/30 text-[var(--text)] whitespace-pre-wrap">
                       {m.content}
                     </div>
                   ) : (
@@ -459,25 +479,25 @@ export default function App() {
                       remarkPlugins={[remarkGfm]}
                       components={{
                         strong: ({ children }) => (
-                          <strong className="font-semibold text-[#f0f4f9]">{children}</strong>
+                          <strong className="font-semibold text-[var(--text-bright)]">{children}</strong>
                         ),
                         h1: ({ children }) => (
-                          <h1 className="text-base font-semibold text-[#f0f4f9] mt-5 mb-2">{children}</h1>
+                          <h1 className="text-base font-semibold text-[var(--text-bright)] mt-5 mb-2">{children}</h1>
                         ),
                         h2: ({ children }) => (
-                          <h2 className="text-sm font-semibold text-[#f0f4f9] mt-4 mb-1.5">{children}</h2>
+                          <h2 className="text-sm font-semibold text-[var(--text-bright)] mt-4 mb-1.5">{children}</h2>
                         ),
                         h3: ({ children }) => (
-                          <h3 className="text-xs font-semibold text-[#a8c7fa] mt-3 mb-1">{children}</h3>
+                          <h3 className="text-xs font-semibold text-[var(--accent-blue)] mt-3 mb-1">{children}</h3>
                         ),
                         p: ({ children }) => (
-                          <p className="mb-2.5 last:mb-0 leading-relaxed text-[#c4c7c5]">{formatObsidianLinks(children)}</p>
+                          <p className="mb-2.5 last:mb-0 leading-relaxed text-[var(--text-muted)]">{formatObsidianLinks(children)}</p>
                         ),
                         ul: ({ children }) => (
-                          <ul className="list-disc list-outside pl-4 mb-2.5 space-y-1 text-[#c4c7c5]">{children}</ul>
+                          <ul className="list-disc list-outside pl-4 mb-2.5 space-y-1 text-[var(--text-muted)]">{children}</ul>
                         ),
                         ol: ({ children }) => (
-                          <ol className="list-decimal list-outside pl-4 mb-2.5 space-y-1 text-[#c4c7c5]">{children}</ol>
+                          <ol className="list-decimal list-outside pl-4 mb-2.5 space-y-1 text-[var(--text-muted)]">{children}</ol>
                         ),
                         li: ({ children }) => (
                           <li className="leading-relaxed">{children}</li>
@@ -491,48 +511,48 @@ export default function App() {
 
                           if (isBlock) {
                             return (
-                              <div className="my-4 rounded-xl bg-[#1e1f20] border border-[#444746]/40 overflow-hidden shadow-md">
-                                <div className="flex items-center justify-between px-4 py-2 bg-[#282a2c]/80 border-b border-[#444746]/30 text-xs">
-                                  <span className="font-medium text-[#e3e3e3]">{match ? match[1] : 'Code'}</span>
+                              <div className="my-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]/40 overflow-hidden shadow-md">
+                                <div className="flex items-center justify-between px-4 py-2 bg-[var(--surface-2)]/80 border-b border-[var(--border)]/30 text-xs">
+                                  <span className="font-medium text-[var(--text)]">{match ? match[1] : 'Code'}</span>
                                   <button
                                     onClick={() => handleCopyCode(codeString, blockKey)}
-                                    className="flex items-center gap-1 text-[#c4c7c5] hover:text-[#f0f4f9] transition-colors p-1 rounded hover:bg-[#333537]"
+                                    className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-bright)] transition-colors p-1 rounded hover:bg-[var(--surface-3)]"
                                   >
                                     {copiedCodeIdx === blockKey ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                                     <span className="text-[11px]">{copiedCodeIdx === blockKey ? '已复制' : '复制'}</span>
                                   </button>
                                 </div>
-                                <pre className="p-4 text-xs font-mono overflow-x-auto text-[#e3e3e3] leading-relaxed">
+                                <pre className="p-4 text-xs font-mono overflow-x-auto text-[var(--text)] leading-relaxed">
                                   <code>{children}</code>
                                 </pre>
                               </div>
                             );
                           }
                           return (
-                            <code className="bg-[#1e1f20] text-[#a8c7fa] px-1.5 py-0.5 rounded text-xs font-mono border border-[#444746]/40">
+                            <code className="bg-[var(--surface)] text-[var(--accent-blue)] px-1.5 py-0.5 rounded text-xs font-mono border border-[var(--border)]/40">
                               {children}
                             </code>
                           );
                         },
                         table: ({ children }) => (
-                          <div className="overflow-x-auto my-3 border border-[#444746]/40 rounded-xl">
+                          <div className="overflow-x-auto my-3 border border-[var(--border)]/40 rounded-xl">
                             <table className="min-w-full text-xs text-left border-collapse">{children}</table>
                           </div>
                         ),
                         thead: ({ children }) => (
-                          <thead className="bg-[#1e1f20] text-[#e3e3e3] font-medium border-b border-[#444746]/40">{children}</thead>
+                          <thead className="bg-[var(--surface)] text-[var(--text)] font-medium border-b border-[var(--border)]/40">{children}</thead>
                         ),
                         tbody: ({ children }) => (
-                          <tbody className="divide-y divide-[#444746]/30 bg-[#131314]">{children}</tbody>
+                          <tbody className="divide-y divide-[var(--border)]/30 bg-[var(--bg)]">{children}</tbody>
                         ),
                         th: ({ children }) => (
-                          <th className="px-3.5 py-2.5 border-r border-[#444746]/30 last:border-r-0">{children}</th>
+                          <th className="px-3.5 py-2.5 border-r border-[var(--border)]/30 last:border-r-0">{children}</th>
                         ),
                         td: ({ children }) => (
-                          <td className="px-3.5 py-2 border-r border-[#444746]/30 last:border-r-0 text-[#c4c7c5]">{formatObsidianLinks(children)}</td>
+                          <td className="px-3.5 py-2 border-r border-[var(--border)]/30 last:border-r-0 text-[var(--text-muted)]">{formatObsidianLinks(children)}</td>
                         ),
                         blockquote: ({ children }) => (
-                          <blockquote className="border-l-2 border-[#a8c7fa] pl-3 my-2 text-[#8e918f] italic bg-[#1e1f20]/40 py-1 rounded-r">
+                          <blockquote className="border-l-2 border-[var(--accent-blue)] pl-3 my-2 text-[var(--text-dim)] italic bg-[var(--surface)]/40 py-1 rounded-r">
                             {children}
                           </blockquote>
                         )
@@ -543,10 +563,10 @@ export default function App() {
                   )}
                   {/* assistant 消息渲染完后，追加「复制整条回答」按钮 */}
                   {m.role === 'assistant' && m.content && (
-                    <div className="flex items-center gap-2 mt-2 pt-1 border-t border-[#444746]/20">
+                    <div className="flex items-center gap-2 mt-2 pt-1 border-t border-[var(--border)]/20">
                       <button
                         onClick={() => handleCopyMessage(m.content, idx)}
-                        className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs text-[#8e918f] hover:text-[#e3e3e3] hover:bg-[#1e1f20] transition-colors"
+                        className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
                         title="复制整条回答"
                       >
                         {copiedMsgIdx === idx ? (
@@ -572,32 +592,33 @@ export default function App() {
         </main>
 
         {/* 底部输入控制区域 */}
-        <footer className="p-4 bg-gradient-to-t from-[#131314] via-[#131314] to-transparent">
+        <footer className="p-4">
           <div className="max-w-4xl mx-auto flex flex-col">
 
             {/* 输入框上方的小卡片组：检索范围选择 + 模式切换 */}
             <div className="flex flex-wrap items-center gap-2 mb-2 px-1 text-xs">
               {/* 检索范围：全局 / 文件夹 / 单文件 */}
-              <div className="flex items-center gap-1.5 bg-[#1e1f20] hover:bg-[#282a2c] border border-[#444746]/40 rounded-xl px-2.5 py-1.5 transition-all text-[#c4c7c5]">
-                <Layers className="w-3.5 h-3.5 text-[#a8c7fa]" />
+              <div className="flex items-center gap-1.5 bg-[var(--surface)] hover:bg-[var(--surface-2)] border border-[var(--border)]/40 rounded-xl px-2.5 py-1.5 transition-all text-[var(--text-muted)]">
+                <Layers className="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                 <select
                   value={scopeType}
                   onChange={(e) => setScopeType(e.target.value as any)}
-                  className="bg-transparent border-none text-[#e3e3e3] focus:outline-none cursor-pointer pr-1"
+                  className="bg-transparent border-none text-[var(--text)] focus:outline-none cursor-pointer pr-1"
                 >
-                  <option value="all" className="bg-[#1e1f20] text-[#e3e3e3]">🌐 全局知识库</option>
-                  <option value="folder" className="bg-[#1e1f20] text-[#e3e3e3]">📁 目标文件夹</option>
-                  <option value="file" className="bg-[#1e1f20] text-[#e3e3e3]">📄 目标笔记</option>
+                  <option value="all" className="bg-[var(--surface)] text-[var(--text)]">🌐 全局知识库</option>
+                  <option value="folder" className="bg-[var(--surface)] text-[var(--text)]">📁 目标文件夹</option>
+                  <option value="file" className="bg-[var(--surface)] text-[var(--text)]">📄 目标笔记</option>
+                  <option value="none" className="bg-[var(--surface)] text-[var(--text)]">💬 直接问答（不检索）</option>
                 </select>
 
                 {scopeType === 'folder' && (
                   <select
                     value={selectedFolder}
                     onChange={(e) => setSelectedFolder(e.target.value)}
-                    className="bg-transparent border-l border-[#444746]/60 pl-2 text-[#a8c7fa] focus:outline-none cursor-pointer max-w-[140px] truncate"
+                    className="bg-transparent border-l border-[var(--border)]/60 pl-2 text-[var(--accent-blue)] focus:outline-none cursor-pointer max-w-[140px] truncate"
                   >
-                    <option value="" className="bg-[#1e1f20] text-[#e3e3e3]">选择文件夹</option>
-                    {vaultTree.folders.map(f => <option key={f} value={f} className="bg-[#1e1f20] text-[#e3e3e3]">{f}</option>)}
+                    <option value="" className="bg-[var(--surface)] text-[var(--text)]">选择文件夹</option>
+                    {vaultTree.folders.map(f => <option key={f} value={f} className="bg-[var(--surface)] text-[var(--text)]">{f}</option>)}
                   </select>
                 )}
 
@@ -605,31 +626,31 @@ export default function App() {
                   <select
                     value={selectedFile}
                     onChange={(e) => setSelectedFile(e.target.value)}
-                    className="bg-transparent border-l border-[#444746]/60 pl-2 text-[#a8c7fa] focus:outline-none cursor-pointer max-w-[140px] truncate"
+                    className="bg-transparent border-l border-[var(--border)]/60 pl-2 text-[var(--accent-blue)] focus:outline-none cursor-pointer max-w-[140px] truncate"
                   >
-                    <option value="" className="bg-[#1e1f20] text-[#e3e3e3]">选择文件</option>
-                    {vaultTree.files.map(f => <option key={f} value={f} className="bg-[#1e1f20] text-[#e3e3e3]">{f}</option>)}
+                    <option value="" className="bg-[var(--surface)] text-[var(--text)]">选择文件</option>
+                    {vaultTree.files.map(f => <option key={f} value={f} className="bg-[var(--surface)] text-[var(--text)]">{f}</option>)}
                   </select>
                 )}
               </div>
 
               {/* 模式切换：自动路由 / 学习 / 整理 */}
-              <div className="flex items-center gap-1 bg-[#1e1f20] border border-[#444746]/40 rounded-xl p-0.5 text-[#c4c7c5]">
+              <div className="flex items-center gap-1 bg-[var(--surface)] border border-[var(--border)]/40 rounded-xl p-0.5 text-[var(--text-muted)]">
                 <button
                   onClick={() => setModeOverride('auto')}
-                  className={`px-2.5 py-1 rounded-lg transition-all ${modeOverride === 'auto' ? 'bg-[#282a2c] text-[#f0f4f9] font-medium shadow-sm' : 'hover:text-[#e3e3e3]'}`}
+                  className={`px-2.5 py-1 rounded-lg transition-all ${modeOverride === 'auto' ? 'bg-[var(--surface-2)] text-[var(--text-bright)] font-medium shadow-sm' : 'hover:text-[var(--text)]'}`}
                 >
                   自动路由
                 </button>
                 <button
                   onClick={() => setModeOverride('learning')}
-                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${modeOverride === 'learning' ? 'bg-[#282a2c] text-[#a8c7fa] font-medium shadow-sm' : 'hover:text-[#e3e3e3]'}`}
+                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${modeOverride === 'learning' ? 'bg-[var(--surface-2)] text-[var(--accent-blue)] font-medium shadow-sm' : 'hover:text-[var(--text)]'}`}
                 >
                   <Brain className="w-3 h-3" /> 学习
                 </button>
                 <button
                   onClick={() => setModeOverride('organize')}
-                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${modeOverride === 'organize' ? 'bg-[#282a2c] text-emerald-400 font-medium shadow-sm' : 'hover:text-[#e3e3e3]'}`}
+                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${modeOverride === 'organize' ? 'bg-[var(--surface-2)] text-emerald-400 font-medium shadow-sm' : 'hover:text-[var(--text)]'}`}
                 >
                   <Network className="w-3 h-3" /> 整理
                 </button>
@@ -638,17 +659,17 @@ export default function App() {
 
             {/* 进行中状态提示（检索/思考/搜索） */}
             {loading && status && (
-              <div className="flex items-center gap-2 mb-2 px-1 text-xs text-[#8e918f]">
-                <RefreshCw className="w-3 h-3 animate-spin text-[#a8c7fa]" />
+              <div className="flex items-center gap-2 mb-2 px-1 text-xs text-[var(--text-dim)]">
+                <RefreshCw className="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
                 <span>{status}</span>
               </div>
             )}
 
             {/* Gemini 胶囊输入框 */}
-            <div className="relative flex items-end bg-[#1e1f20] hover:bg-[#282a2c]/60 focus-within:bg-[#1e1f20] rounded-[26px] border border-[#444746]/40 focus-within:border-[#a8c7fa]/60 transition-all px-3 py-2 shadow-lg">
+            <div className="input-glow relative flex items-end bg-[var(--surface)] hover:bg-[var(--surface-2)]/60 focus-within:bg-[var(--surface)] rounded-[26px] border border-[var(--border)]/40 transition-all px-3 py-2 shadow-lg">
               <button
                 type="button"
-                className="p-2 text-[#c4c7c5] hover:text-[#f0f4f9] hover:bg-[#282a2c] rounded-full transition-colors mb-0.5 shrink-0"
+                className="p-2 text-[var(--text-muted)] hover:text-[var(--text-bright)] hover:bg-[var(--surface-2)] rounded-full transition-colors mb-0.5 shrink-0"
                 title="新建对话"
                 onClick={createNewSession}
               >
@@ -669,25 +690,80 @@ export default function App() {
                   }
                 }}
                 placeholder={loading ? "思考中..." : "問問 CogniDuo 或提出 Obsidian 整理要求..."}
-                className="flex-1 bg-transparent text-sm text-[#e3e3e3] placeholder-[#8e918f] focus:outline-none resize-none px-2 py-2 leading-relaxed overflow-y-auto max-h-[180px] disabled:opacity-50"
+                className="flex-1 bg-transparent text-sm text-[var(--text)] placeholder-[var(--text-dim)] focus:outline-none resize-none px-2 py-2 leading-relaxed overflow-y-auto max-h-[180px] disabled:opacity-50"
               />
 
               <button
                 onClick={handleSend}
                 disabled={loading || !input.trim()}
-                className="p-2 mb-0.5 rounded-full bg-[#282a2c] text-[#e3e3e3] hover:bg-[#333537] hover:text-[#a8c7fa] disabled:opacity-30 disabled:hover:bg-[#282a2c] disabled:hover:text-[#e3e3e3] transition-all shrink-0"
+                className="p-2 mb-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface-3)] hover:text-[var(--accent-blue)] disabled:opacity-30 disabled:hover:bg-[var(--surface-2)] disabled:hover:text-[var(--text)] transition-all shrink-0"
               >
                 <Send className="w-4 h-4" />
               </button>
             </div>
 
             {/* 免责提示 */}
-            <div className="text-center text-[10px] text-[#8e918f] mt-1.5">
+            <div className="text-center text-[10px] text-[var(--text-dim)] mt-1.5">
               CogniDuo · 检索内容仅供参考，请核对重要笔记信息
             </div>
           </div>
         </footer>
       </div>
+
+      {/* 3. 右侧上下文功能卡片（悬浮矮卡片） */}
+      <aside
+        className={`fixed right-4 top-4 w-72 max-h-[55vh] glass-panel rounded-[20px] z-40 flex flex-col overflow-hidden transition-all duration-300 ease-out ${
+          contextOpen ? 'translate-x-0 opacity-100' : 'translate-x-[130%] opacity-0 pointer-events-none'
+        }`}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
+          <span className="text-xs font-medium text-[var(--text-muted)]">上下文</span>
+          <button
+            onClick={() => setContextOpen(false)}
+            title="收起卡片"
+            className="p-1 rounded-md hover:bg-[var(--surface-2)] text-[var(--text-dim)] transition-colors"
+          >
+            <PanelRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto p-4 space-y-4">
+          {/* 当前状态 */}
+          <div>
+            <div className="text-[11px] font-medium text-[var(--text-dim)] mb-1.5">当前状态</div>
+            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              {loading ? (
+                <>
+                  <RefreshCw className="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
+                  <span>{status || '处理中...'}</span>
+                </>
+              ) : (
+                <span className="text-[var(--text-dim)]">空闲</span>
+              )}
+            </div>
+          </div>
+
+          {/* 检索命中的笔记 */}
+          <div>
+            <div className="text-[11px] font-medium text-[var(--text-dim)] mb-1.5">
+              检索命中的笔记 {sources.length > 0 && `(${sources.length})`}
+            </div>
+            {sources.length === 0 ? (
+              <p className="text-xs text-[var(--text-dim)]">暂无（选「不检索」或还没问过时为空）</p>
+            ) : (
+              <ul className="space-y-1">
+                {sources.map((s, i) => (
+                  <li key={i} className="flex items-start gap-1.5 text-xs text-[var(--text-muted)] leading-snug">
+                    <FileText className="w-3 h-3 mt-0.5 shrink-0 text-[var(--accent-blue)]" />
+                    <span className="break-all">{s}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

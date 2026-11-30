@@ -35,6 +35,9 @@ dashscope.base_http_api_url = settings.DASHSCOPE_BASE_HTTP_API_URL
 # 全局并发信号量：限制同时进行的入库任务数，防止并发过高打爆 API 或占满内存
 GLOBAL_SEMAPHORE = asyncio.Semaphore(10)
 
+# 三元组抽取并发信号量：限制同时进行的抽取调用数，避免并发过高触发免费额度限速
+EXTRACTION_SEMAPHORE = asyncio.Semaphore(5)
+
 async def get_embeddings(texts: list[str], batch_size: int = 10) -> list[list[float]]:
     """把一批文本转成 1024 维向量。
 
@@ -167,12 +170,18 @@ async def process_file_pipeline(rel_path_str: str):
             ]
             await qdrant_client.upsert(collection_name=COLLECTION_NAME, points=points)
 
-            # 7. 抽取知识三元组（GraphRAG 的边）持久化到 knowledge_edges
+            # 7. 并行抽取知识三元组（GraphRAG 的边），受信号量约束避免打爆 API
             folder_str = str(Path(rel_path_str).parent).replace("\\", "/")
+
+            async def _extract_one(p):
+                async with EXTRACTION_SEMAPHORE:
+                    return await extract_triplets_with_qwen(p["full_context"])
+
+            results = await asyncio.gather(*[_extract_one(p) for p in parents])
+
             all_edges = []
             extraction_failed = False
-            for p in parents:
-                triplets = await extract_triplets_with_qwen(p["full_context"])
+            for triplets in results:
                 if triplets is None:
                     extraction_failed = True  # 重试耗尽仍失败，标记为部分失败
                     continue
@@ -192,6 +201,10 @@ async def process_file_pipeline(rel_path_str: str):
                 logger.info(f"Solidified {len(all_edges)} knowledge edges for: {rel_path_str}")
 
             # 8. 标记状态：抽取/视觉有部分失败 → partial（下次扫描会重跑补齐），否则 synced
+            if not full_path.exists():
+                # 文件在入库过程中被删除了：交给删除事件清理，这里直接跳过，不报错
+                logger.warning(f"File deleted during processing, skip status update: {rel_path_str}")
+                return
             stat = full_path.stat()
             status = "partial" if (vision_failed or extraction_failed) else "synced"
             await file_registry.update_one(

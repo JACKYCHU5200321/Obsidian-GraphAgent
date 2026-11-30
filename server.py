@@ -17,6 +17,7 @@ FastAPI 后端服务：提供会话管理 + 核心对话（SSE 流式）接口�
 import uuid
 import time
 import json
+import re
 from typing import List, Optional
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -46,6 +47,7 @@ class ChatRequest(BaseModel):
     selected_files: Optional[List[str]] = []
     target_folder: Optional[str] = None
     force_intent: Optional[str] = None   # 手动指定意图: "learning" / "organize" / None(自动路由)
+    skip_retrieval: bool = False         # 是否跳过本地检索（直接问答，不注入本地笔记）
 
 class CreateSessionRequest(BaseModel):
     title: Optional[str] = "新建知识会话"
@@ -144,7 +146,8 @@ async def chat_stream(request: ChatRequest):
             "query": request.query,
             "selected_files": request.selected_files or [],
             "target_folder": request.target_folder or "",
-            "force_intent": request.force_intent or ""
+            "force_intent": request.force_intent or "",
+            "skip_retrieval": request.skip_retrieval
         }
 
         # 2. 用 astream_events 流式跑图：尽早拿到 intent + 流式输出学习答案
@@ -173,6 +176,17 @@ async def chat_stream(request: ChatRequest):
                 if intent:
                     meta_sent = True
                     yield {"event": "meta", "data": json.dumps({"intent": intent, "target_folder": request.target_folder})}
+
+            # ③ retrieve 完成 → 提取检索命中的笔记，发 context 事件供右侧面板展示
+            if kind == "on_chain_end" and node == "retrieve":
+                out = (event.get("data") or {}).get("output")
+                retrieved = ""
+                if isinstance(out, dict):
+                    retrieved = out.get("retrieved_context", "")
+                elif isinstance(out, str):
+                    retrieved = out
+                sources = re.findall(r"【来源笔记: (.*?)】", retrieved or "")
+                yield {"event": "context", "data": json.dumps({"sources": sources})}
 
             # ② 学习节点（及未来整理节点）的模型逐字流 → yield message
             if kind == "on_chat_model_stream" and node in STREAM_NODES:
