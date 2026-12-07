@@ -1,0 +1,55 @@
+# ==============================================================================
+# CogniDuo (ObsidianAgent) 项目工程配置文件
+#
+# 为什么企业项目都用 pyproject.toml？
+# 它把「项目元信息、代码规范检查 (ruff)、自动化测试 (pytest)」全部集中在一处管理，
+# 避免根目录散落一堆零碎的 .ini / .cfg 配置文件。
+# ==============================================================================
+
+[project]
+name = "cogniduo-agent"
+version = "2.2.0"
+description = "CogniDuo - 企业级本地双屏学习与知识整理 AI Agent"
+readme = "README.md"
+requires-python = ">=3.10"
+
+# ==============================================================================
+# Ruff：极速 Python 代码检查（Lint）与格式化工具
+# 作用：自动发现未使用的导入、潜在 Bug、代码风格不一致等问题
+# ==============================================================================
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+# 排除虚拟环境、前端、缓存目录
+exclude = [
+    ".git",
+    ".cache",
+    "logs",
+    "venv",
+    "frontend",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+# E/W: 基础语法风格, F: 未定义/未使用变量, I: 导入排序, B: 常见 Bug 模式, UP: 现代化 Python 语法
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = [
+    "E501",  # 允许注释或 Prompt 字符串略长，避免强行折行影响阅读
+    "B008",  # FastAPI 的 Depends(...) 默认参数写法会触发此条，需放行
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+# ==============================================================================
+# Pytest：自动化测试配置
+# 作用：保证每次改代码都能一键跑完单元测试与接口测试，防止「改了 A 坏了 B」
+# ==============================================================================
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# asyncio_mode = "auto" 让 async def test_xxx() 自动作为异步测试运行，不用每个函数都写装饰器
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# 把 pytest 缓存放到项目内的 E 盘 .cache 目录，不污染根目录也不占 C 盘
+cache_dir = ".cache/pytest"
+addopts = "-v --tb=short"

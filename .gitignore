@@ -10,11 +10,13 @@ Thumbs.db
 qdrant_data/
 mongo_data/
 
-# Python
+# Python 与工具缓存（全部定向到项目内 .cache/，不提交到 Git）
 __pycache__/
 *.py[cod]
 venv/
+.cache/
 .pytest_cache/
+.ruff_cache/
 
 # 日志与临时文件
 logs/

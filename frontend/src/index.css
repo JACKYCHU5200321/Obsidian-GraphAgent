@@ -2,101 +2,154 @@
 @import "tailwindcss";
 
 /* ============================================================================
-   设计 token（Gemini 网页版质感 + 液态玻璃悬浮侧栏）
-   - 所有色值集中在 :root / [data-theme] 两套里，方便后续微调
-   - 玻璃面板用 .glass-panel 类
+   CogniDuo 设计 Token（Gemini 客户端质感 + 液态玻璃）
+   - 深色（曜石黑）与浅色（冰雾白）两套主题全部集中在此，后续微调配色只改这里
    ============================================================================ */
 
-/* 深色主题（默认，曜石黑 + 深靛蓝/暗紫光斑） */
+/* 深色主题（默认，Gemini 客户端曜石黑） */
 :root,
 [data-theme="dark"] {
   --bg: #131314;
   --surface: #1e1f20;
   --surface-2: #282a2c;
   --surface-3: #333537;
-  --border: #444746;
+  --border: #3c4043;
   --text: #e3e3e3;
-  --text-bright: #f0f4f9;
+  --text-bright: #f8fafd;
   --text-muted: #c4c7c5;
   --text-dim: #8e918f;
-  --accent-blue: #a8c7fa;
-  --accent-purple: #d4b8ff;
-  --accent-green: #b7e1cd;
+  --accent-blue: #8ab4f8;
+  --accent-purple: #c58af9;
+  --accent-green: #81c995;
   --accent-amber: #fdd663;
-  --accent-rose: #fda4af;
+  --accent-rose: #f28b82;
 
-  /* 液态玻璃（更透明 + 强模糊） */
-  --glass-bg: rgba(26, 28, 32, 0.45);
-  --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.4);
+  /* 液态玻璃面板 */
+  --glass-bg: rgba(24, 25, 28, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 
-  /* 背景弥散光斑（分布在左右两侧） */
-  --blob-1: rgba(66, 99, 235, 0.20);
-  --blob-2: rgba(124, 58, 237, 0.18);
-  --blob-3: rgba(34, 211, 238, 0.10);
+  /* 背景弥散光斑（柔和不喧宾夺主） */
+  --blob-1: rgba(66, 133, 244, 0.14);
+  --blob-2: rgba(155, 114, 203, 0.13);
+  --blob-3: rgba(34, 211, 238, 0.07);
+
+  /* 用户消息柔和气泡 */
+  --user-bubble: #282a2c;
 }
 
-/* 浅色主题（低饱和冷色 + 冰蓝/淡紫/微青光斑） */
+/* 浅色主题（Gemini 客户端清爽白） */
 [data-theme="light"] {
-  --bg: #f0f4f9;
+  --bg: #f8fafd;
   --surface: #ffffff;
-  --surface-2: #f5f8fb;
-  --surface-3: #e6ebf2;
-  --border: #dce3ec;
-  --text: #1f2937;
-  --text-bright: #111827;
-  --text-muted: #475569;
-  --text-dim: #94a3b8;
-  --accent-blue: #4d6bfe;
-  --accent-purple: #7c3aed;
-  --accent-green: #059669;
-  --accent-amber: #d97706;
-  --accent-rose: #e11d48;
+  --surface-2: #f0f4f9;
+  --surface-3: #e3e8f0;
+  --border: #dde3ea;
+  --text: #1f1f1f;
+  --text-bright: #0f172a;
+  --text-muted: #444746;
+  --text-dim: #747775;
+  --accent-blue: #1a73e8;
+  --accent-purple: #8430ce;
+  --accent-green: #137333;
+  --accent-amber: #b06000;
+  --accent-rose: #c5221f;
 
-  /* 液态玻璃（更通透的白色） */
-  --glass-bg: rgba(255, 255, 255, 0.38);
-  --glass-border: rgba(255, 255, 255, 0.75);
-  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.5);
+  --glass-bg: rgba(255, 255, 255, 0.80);
+  --glass-border: rgba(15, 23, 42, 0.08);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  /* 背景弥散光斑（分布在左右两侧，略微提高可见度） */
-  --blob-1: rgba(66, 133, 244, 0.24);
-  --blob-2: rgba(155, 114, 203, 0.20);
-  --blob-3: rgba(34, 211, 238, 0.16);
+  --blob-1: rgba(66, 133, 244, 0.14);
+  --blob-2: rgba(155, 114, 203, 0.12);
+  --blob-3: rgba(34, 211, 238, 0.09);
+
+  --user-bubble: #e9eef6;
 }
 
 body {
   margin: 0;
   background-color: var(--bg);
-  /* 弥散光斑（Mesh Gradient）：特意往左右两侧边缘分布，让悬浮玻璃有东西可透 */
   background-image:
-    radial-gradient(circle at 0% 18%, var(--blob-1), transparent 50%),
-    radial-gradient(circle at 100% 82%, var(--blob-2), transparent 50%),
-    radial-gradient(circle at 100% 12%, var(--blob-3), transparent 45%);
+    radial-gradient(circle at 8% 12%, var(--blob-1), transparent 46%),
+    radial-gradient(circle at 92% 88%, var(--blob-2), transparent 48%),
+    radial-gradient(circle at 90% 10%, var(--blob-3), transparent 40%);
   background-attachment: fixed;
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Google Sans", sans-serif;
-  overflow: hidden;   /* 禁止页面整体滚动，滚动交给内部消息区 */
+  font-family: "Google Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* 液态玻璃面板：半透明 + 高通透模糊 + 极细描边 + 内阴影高光 */
+/* 液态玻璃面板 */
 .glass-panel {
   background-color: var(--glass-bg);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-highlight), 0 12px 40px -12px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--glass-highlight), 0 16px 40px -16px rgba(0, 0, 0, 0.32);
 }
 
-/* 输入框聚焦光晕：蓝紫微渐变（Gemini 式点缀） */
+/* Gemini 标志性蓝紫红渐变文字 */
+.gemini-gradient-text {
+  background: linear-gradient(110deg, #4285f4 0%, #9b72cb 48%, #d96570 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Gemini 标志性渐变星芒底色 */
+.gemini-orb {
+  background: linear-gradient(135deg, #4285f4 0%, #9b72cb 55%, #d96570 100%);
+}
+
+/* Gemini 一体化大输入框聚焦光晕 */
 .input-glow {
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
 }
 .input-glow:focus-within {
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--accent-purple));
   box-shadow:
-    0 0 0 1.5px color-mix(in srgb, var(--accent-blue) 55%, var(--accent-purple)),
-    0 4px 24px color-mix(in srgb, var(--accent-blue) 18%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, var(--accent-purple)),
+    0 8px 30px -8px color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+/* 新消息细腻渐入动效 */
+@keyframes messageFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-msg-in {
+  animation: messageFadeIn 0.24s ease-out both;
+}
+
+/* 流式思考时的三点呼吸动画 */
+@keyframes pulseDot {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.thinking-dot {
+  animation: pulseDot 1.2s infinite ease-in-out;
+}
+.thinking-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.thinking-dot:nth-child(3) {
+  animation-delay: 0.32s;
 }
 
 /* 极简滚动条 */
@@ -104,8 +157,11 @@ body {
   width: 6px;
   height: 6px;
 }
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--surface-3) 80%, transparent);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {

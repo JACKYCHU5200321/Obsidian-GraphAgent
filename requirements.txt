@@ -31,3 +31,4 @@ tiktoken==0.14.0
 tavily-python==0.8.5
 PyYAML==6.0.3
 pathspec==1.1.1
+pymupdf4llm  # PDF 转 Markdown（依赖 pymupdf，版本待安装后锁定）

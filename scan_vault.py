@@ -1,23 +1,30 @@
 """
-一次性全量/增量建库脚本：手动触发时跑一遍增量扫描。
+一次性全量/增量建库脚本（薄入口）。
 
-和 main.py 的区别：main.py 是常驻监听 + 启动扫描；本脚本是「手动执行一次扫描」，
-适合首次建库，或想手动强制对齐一次时用。
+适用场景：首次建库，或手动强制与本地 Obsidian 仓库做一次全量对齐。
+用法：python scan_vault.py
 """
 import asyncio
 import logging
-from src.config import settings
-from src.db import init_databases
-from src.pipeline import incremental_scan_vault
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("vault_scanner")
+from src.core.config import get_settings
+from src.core.database import db_manager
+from src.core.logging import setup_logging
+from src.ingestion.pipeline import incremental_scan_vault
 
-async def full_vault_scan():
-    """全量/增量建库入口：初始化数据库后执行增量扫描。"""
-    await init_databases()
-    logger.info(f"🔍 Starting vault scan on: {settings.OBSIDIAN_VAULT_PATH}")
-    await incremental_scan_vault()
+logger = logging.getLogger("cogniduo.scanner")
+
+
+async def full_vault_scan() -> None:
+    settings = get_settings()
+    setup_logging(log_level=settings.LOG_LEVEL, log_dir=settings.log_path, log_filename="scanner.log")
+    try:
+        await db_manager.init_indexes()
+        logger.info("🔍 Starting vault scan on: %s", settings.OBSIDIAN_VAULT_PATH)
+        await incremental_scan_vault()
+    finally:
+        await db_manager.close()
+
 
 if __name__ == "__main__":
     asyncio.run(full_vault_scan())

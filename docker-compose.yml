@@ -1,4 +1,11 @@
-version: '3.8'
+# ==============================================================================
+# CogniDuo 本地数据层容器编排（Qdrant 向量库 + MongoDB 文档库）
+#
+# 工程约束：
+# 1. 数据卷全部挂载到 V 盘（NTFS VHDX 虚拟磁盘），不占用 C 盘，也避免 exFAT 锁死；
+# 2. 显式设置 mem_limit 与 MongoDB WiredTiger 缓存上限，防止后台容器吃光主机内存；
+# 3. 增加 healthcheck，方便 docker ps 一眼查看数据库是否真正就绪。
+# ==============================================================================
 
 services:
   qdrant:
@@ -8,13 +15,27 @@ services:
       - "6333:6333"
     volumes:
       - V:\qdrant_data:/qdrant/storage
+    mem_limit: 1g
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && echo -e \"GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   mongodb:
     image: mongo:latest
     container_name: rag_mongodb
+    # 限制 MongoDB 内存引擎 WiredTiger 最多使用 0.5GB 缓存（默认会吃掉系统一半内存）
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
     ports:
       - "27017:27017"
     volumes:
       - V:\mongo_data:/data/db
+    mem_limit: 1g
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

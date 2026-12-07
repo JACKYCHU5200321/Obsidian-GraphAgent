@@ -1,86 +1,90 @@
 """
-Watchdog 常驻监听服务入口：监听 Obsidian vault 的文件变化并驱动入库。
+Watchdog 常驻监听服务入口（薄入口）。
 
 启动流程：
-1. 初始化数据库；
-2. 创建 asyncio 队列 + 后台消费者 worker_loop；
-3. 先启动 Watchdog 监听（从这一刻起捕获所有改动）；
-4. 再跑一次增量扫描，补齐「离线期间」的改动 + 恢复崩溃残留的 processing 状态；
-5. 进入常驻循环。
-
-注意：先监听、后扫描的顺序是关键——这样扫描期间的新改动会被监听器捕获进队列，不会漏。
+1. 初始化统一日志（写入 E 盘 logs/worker.log）与数据库索引；
+2. 创建带背压上限的 asyncio 队列（WATCHER_QUEUE_MAXSIZE）防止内存堆积；
+3. 先启动 Watchdog 监听（真尾沿防抖），再跑一次增量扫描补齐离线改动；
+4. 退出时优雅关闭 Watchdog、定时器与数据库连接池。
 """
 import asyncio
 import logging
 from pathlib import Path
+
 from watchdog.observers import Observer
-from src.config import settings
-from src.db import init_databases, file_registry
-from src.watcher import DebouncedAsyncHandler
-from src.pipeline import process_file_pipeline, delete_file_pipeline, handle_file_move, incremental_scan_vault
 
-logging.basicConfig(
-    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+from src.core.config import get_settings
+from src.core.database import db_manager
+from src.core.logging import setup_logging
+from src.ingestion.pipeline import (
+    delete_file_pipeline,
+    handle_file_move,
+    incremental_scan_vault,
+    process_file_pipeline,
 )
-logger = logging.getLogger("rag_agent")
+from src.ingestion.watcher import DebouncedAsyncHandler
+from src.repositories.file_repo import FileRepository
 
-async def worker_loop(queue: asyncio.Queue):
-    """常驻后台消费事件队列：根据事件类型分发到对应的入库/删除/移动处理。"""
+logger = logging.getLogger("cogniduo.worker")
+
+
+async def worker_loop(queue: asyncio.Queue, file_repo: FileRepository) -> None:
+    """后台消费者协程：按事件类型分发到入库 / 删除 / 移动流水线。"""
     while True:
         task = await queue.get()
-        event_type = task["type"]
+        try:
+            event_type = task["type"]
+            if event_type in ("created", "modified"):
+                rel_path = task["rel_path"]
+                await file_repo.upsert_status(rel_path, {"sync_status": "pending"})
+                await process_file_pipeline(rel_path)
+            elif event_type == "deleted":
+                await delete_file_pipeline(task["rel_path"])
+            elif event_type == "moved":
+                await handle_file_move(task["old_rel_path"], task["new_rel_path"])
+        except Exception as exc:
+            logger.exception("Unhandled error in worker_loop for task %s: %s", task, exc)
+        finally:
+            queue.task_done()
 
-        if event_type in ("created", "modified"):
-            # 新建/修改 → 先标记 pending，再走完整入库流水线
-            rel_path = task["rel_path"]
-            await file_registry.update_one(
-                {"_id": rel_path},
-                {"$set": {"sync_status": "pending"}},
-                upsert=True
-            )
-            await process_file_pipeline(rel_path)
-        elif event_type == "deleted":
-            await delete_file_pipeline(task["rel_path"])
-        elif event_type == "moved":
-            await handle_file_move(task["old_rel_path"], task["new_rel_path"])
 
-        queue.task_done()
+async def main() -> None:
+    settings = get_settings()
+    setup_logging(log_level=settings.LOG_LEVEL, log_dir=settings.log_path, log_filename="worker.log")
 
-async def main():
     vault_path = Path(settings.OBSIDIAN_VAULT_PATH)
     if not vault_path.exists():
         raise FileNotFoundError(f"Vault path does not exist: {vault_path}")
 
-    # 1. 确保集合/索引初始化
-    await init_databases()
+    await db_manager.init_indexes()
 
-    # 2. 创建异步队列与消费者任务
-    queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=settings.WATCHER_QUEUE_MAXSIZE)
     loop = asyncio.get_running_loop()
-    worker_task = asyncio.create_task(worker_loop(queue))
+    file_repo = FileRepository(manager=db_manager)
+    worker_task = asyncio.create_task(worker_loop(queue, file_repo))
 
-    # 3. 启动 Watchdog 监听（先启动监听，再补历史，避免扫描期间改动被漏掉）
-    event_handler = DebouncedAsyncHandler(queue, loop)
+    event_handler = DebouncedAsyncHandler(queue, loop, vault_path=vault_path)
     observer = Observer()
     observer.schedule(event_handler, str(vault_path), recursive=True)
     observer.start()
-    logger.info(f"🚀 Watchdog started. Watching Obsidian Vault at: {vault_path}")
+    logger.info("🚀 Watchdog started. Watching Obsidian Vault at: %s", vault_path)
 
-    # 4. 启动时增量扫描：补齐「离线期间」的新增/修改 + 恢复残留的 processing 状态
-    #    （此时监听器已在运行，扫描期间的新改动会被捕获进队列，不会丢）
+    # 先监听、后扫描，确保扫描期间的新改动会被监听器捕获，不会遗漏
     await incremental_scan_vault()
 
-    # 5. 常驻循环，等待事件；Ctrl+C 触发取消
     try:
         while True:
             await asyncio.sleep(1)
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, KeyboardInterrupt):
         pass
     finally:
+        event_handler.stop()
         observer.stop()
         observer.join()
         worker_task.cancel()
+        await db_manager.close()
+        logger.info("Watchdog worker stopped cleanly.")
+
 
 if __name__ == "__main__":
     asyncio.run(main())
