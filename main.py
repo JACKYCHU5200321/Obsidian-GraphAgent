@@ -18,6 +18,8 @@ from src.core.database import db_manager
 from src.core.logging import setup_logging
 from src.ingestion.pipeline import (
     delete_file_pipeline,
+    handle_directory_delete,
+    handle_directory_move,
     handle_file_move,
     incremental_scan_vault,
     process_file_pipeline,
@@ -42,6 +44,10 @@ async def worker_loop(queue: asyncio.Queue, file_repo: FileRepository) -> None:
                 await delete_file_pipeline(task["rel_path"])
             elif event_type == "moved":
                 await handle_file_move(task["old_rel_path"], task["new_rel_path"])
+            elif event_type == "dir_moved":
+                await handle_directory_move(task["old_dir_rel_path"], task["new_dir_rel_path"])
+            elif event_type == "dir_deleted":
+                await handle_directory_delete(task["dir_rel_path"])
         except Exception as exc:
             logger.exception("Unhandled error in worker_loop for task %s: %s", task, exc)
         finally:

@@ -323,15 +323,84 @@ async def delete_file_pipeline(rel_path_str: str) -> None:
 
 
 async def handle_file_move(old_rel_path: str, new_rel_path: str) -> None:
-    """处理文件移动/重命名：仅做数据库路径指针更新（零模型开销）。"""
+    """
+    处理单篇文件移动/重命名：
+    1. 若新路径落入隐私黑名单 → 直接清理旧索引；
+    2. 若旧记录已入库 → 仅更新 4 张表的路径指针（零模型 Token 开销）；
+    3. 兜底：若文件刚创建还没来得及入库就被秒移走（旧记录不存在）→ 按新路径完整入库，绝不漏掉。
+    """
     logger.info("🔄 File move detected: %s -> %s", old_rel_path, new_rel_path)
+
+    if privacy_filter.is_path_ignored(new_rel_path):
+        await delete_file_pipeline(old_rel_path)
+        return
+
     new_folder = _normalize_folder(new_rel_path)
     new_name = Path(new_rel_path).name
 
-    await _file_repo.move_record(old_rel_path, new_rel_path, new_name, new_folder)
-    await _doc_repo.update_file_path(old_rel_path, new_rel_path, new_folder)
-    await _graph_repo.update_file_path(old_rel_path, new_rel_path, new_folder)
-    logger.info("Successfully synchronized paths for moved file: %s", new_name)
+    moved_ok = await _file_repo.move_record(old_rel_path, new_rel_path, new_name, new_folder)
+    if moved_ok:
+        await _doc_repo.update_file_path(old_rel_path, new_rel_path, new_folder)
+        await _graph_repo.update_file_path(old_rel_path, new_rel_path, new_folder)
+        logger.info("Successfully synchronized paths for moved file: %s", new_name)
+    else:
+        logger.info("Old record not found for %s (moved before indexing), indexing new path: %s", old_rel_path, new_rel_path)
+        await purge_file_data(old_rel_path)
+        await process_file_pipeline(new_rel_path)
+
+
+async def handle_directory_delete(dir_rel_path: str) -> None:
+    """处理整文件夹删除：找出该目录下所有已注册笔记并逐一清理。"""
+    clean_dir = dir_rel_path.strip().strip("/")
+    if not clean_dir:
+        return
+
+    matched_files = await _file_repo.list_paths_under_folder(clean_dir)
+    if not matched_files:
+        return
+
+    logger.info("🗑 Directory delete detected: %s (cleaning %d files)", clean_dir, len(matched_files))
+    for rel_path in matched_files:
+        await delete_file_pipeline(rel_path)
+
+
+async def handle_directory_move(old_dir_rel_path: str, new_dir_rel_path: str) -> None:
+    """
+    处理整文件夹重命名或跨目录拖拽（含 Obsidian 右键删除文件夹移入 .trash/）：
+    1. 对已在库里的子文件：若新路径命中隐私区（如 .trash/ 或 Private/）则级联删除，否则零 Token 批量改指针；
+    2. 对磁盘新目录下尚未注册的合规文件（例如整个文件夹从 Private/ 移出，或含未及入库的新文件）补齐入库。
+    """
+    old_dir = old_dir_rel_path.strip().strip("/")
+    new_dir = new_dir_rel_path.strip().strip("/")
+    if not old_dir or not new_dir:
+        return
+
+    logger.info("📁 Directory move detected: %s -> %s", old_dir, new_dir)
+
+    # 1. 迁移或清理已注册的旧子文件
+    registered_children = await _file_repo.list_paths_under_folder(old_dir)
+    prefix_len = len(old_dir) + 1
+    for old_file in registered_children:
+        sub_rel = old_file[prefix_len:]
+        new_file = f"{new_dir}/{sub_rel}"
+        if privacy_filter.is_path_ignored(new_file):
+            await delete_file_pipeline(old_file)
+        else:
+            await handle_file_move(old_file, new_file)
+
+    # 2. 扫描磁盘新目录：若存在尚未注册且不在隐私黑名单里的文件（如从隐私区移出），自动补齐入库
+    vault_path = Path(get_settings().OBSIDIAN_VAULT_PATH)
+    target_dir_full = vault_path / new_dir
+    if target_dir_full.exists() and target_dir_full.is_dir():
+        for file_path in target_dir_full.rglob("*"):
+            if not file_path.is_file() or not is_supported_file(file_path):
+                continue
+            rel_path = file_path.relative_to(vault_path).as_posix()
+            if privacy_filter.is_path_ignored(rel_path):
+                continue
+            existing = await _file_repo.get_by_path(rel_path)
+            if existing is None:
+                await process_file_pipeline(rel_path)
 
 
 async def incremental_scan_vault() -> None:
@@ -367,11 +436,11 @@ async def incremental_scan_vault() -> None:
         await process_file_pipeline(rel_path)
         processed += 1
 
-    # 离线删除检测：先收集再统一清理
+    # 离线删除 & 新增 .ragignore 规则清理：磁盘已不存在或现已命中路径黑名单的旧记录统一级联清除
     registered_paths = await _file_repo.list_all_paths()
     for rel_path in registered_paths:
-        if not (vault_path / rel_path).exists():
-            logger.info("🗑 Cleaning offline-deleted file: %s", rel_path)
+        if not (vault_path / rel_path).exists() or privacy_filter.is_path_ignored(rel_path):
+            logger.info("🗑 Cleaning deleted or newly-ignored file: %s", rel_path)
             await delete_file_pipeline(rel_path)
             cleaned += 1
 

@@ -1,0 +1,11 @@
+[
+  {
+    "id": "q01",
+    "question": "CogniDuo 为什么采用小块搜向量、大块捞原文的两级存储设计？",
+    "ground_truth": "300 字符的子块（Child）存入 Qdrant 可以让向量语义更聚焦、提高余弦相似度命中精度；命中后通过 parent_id 回 MongoDB 捞出按 H1/H2 标题切分的父块（Parent）完整章节，保证大模型获得完整逻辑上下文。",
+    "expected_files": [
+      "agent_pipeline_sdlc_design_guide.md"
+    ],
+    "target_folder": null
+  }
+]

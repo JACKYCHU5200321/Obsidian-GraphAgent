@@ -3,6 +3,7 @@
 
 职责：封装 MongoDB 的 file_registry 集合，集中管理笔记的同步状态查询、统计与更新。
 """
+import re
 from typing import Any
 
 from src.core.database import DatabaseManager, db_manager
@@ -31,6 +32,22 @@ class FileRepository:
         """返回注册表中所有文件的相对路径（用于启动扫描检测离线删除）。"""
         paths: list[str] = []
         async for doc in self._collection.find({}, {"_id": 1}):
+            paths.append(doc["_id"])
+        return paths
+
+    async def list_paths_under_folder(self, folder_rel_path: str) -> list[str]:
+        """
+        查询某个文件夹（含所有嵌套子文件夹）下已注册的全部文件相对路径。
+
+        使用 re.escape 转义目录名中的特殊字符，并强制匹配末尾 '/'，
+        确保查询 'AI' 时只命中 'AI/...'，绝不会误伤 'AIGC/...'。
+        """
+        prefix = folder_rel_path.strip().strip("/")
+        if not prefix:
+            return []
+        escaped = re.escape(prefix)
+        paths: list[str] = []
+        async for doc in self._collection.find({"_id": {"$regex": f"^{escaped}/"}}, {"_id": 1}):
             paths.append(doc["_id"])
         return paths
 

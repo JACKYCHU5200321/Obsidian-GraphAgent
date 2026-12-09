@@ -101,10 +101,17 @@ npm run dev
 # 后端全量自动化测试（纯离线，不消耗 API 额度）
 .\venv\Scripts\pytest.exe
 
+# RAGAS 检索与生成质量量化评测（半自动抽题 + 输出 logs/ragas_eval_report.md 诊断报告）
+python scripts/generate_eval_dataset.py --count 8
+python scripts/run_ragas_eval.py --top-k 5
+
 # 前端规范与打包校验
 cd frontend
 npm run lint
 npm run build
+
+# 运维急救：若电脑休眠/断电后 Qdrant 报 500 索引截断错误，一键原地修复（不丢向量、零 API 消耗）
+python scripts/repair_qdrant.py
 ```
 
 ---

@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     )
     VISION_MODEL: str = Field(default="qwen-vl-max", description="图片多模态理解模型")
     LEARNING_MODEL: str = Field(default="qwen4-max", description="学习模式主推理模型")
-    EXTRACTION_MODEL: str = Field(default="deepseek-chat", description="知识三元组抽取模型")
+    EXTRACTION_MODEL: str = Field(default="deepseek-flash", description="知识三元组抽取轻量模型")
     EXTRACTION_BASE_URL: str = Field(
         default="",
         description="独立三元组抽取接口地址（留空则复用 QWEN_BASE_URL）",
@@ -68,9 +68,40 @@ class Settings(BaseSettings):
     # ---- [4] DeepSeek 平台 ----
     DEEPSEEK_API_KEY: str = Field(..., description="DeepSeek API Key（必填）")
     DEEPSEEK_BASE_URL: str = Field(default="https://api.deepseek.com", description="DeepSeek 接口地址")
-    DEEPSEEK_MODEL: str = Field(default="deepseek-chat", description="整理模式与意图路由模型")
+    DEEPSEEK_MODEL: str = Field(default="deepseek-v4-pro", description="整理模式深度推理模型")
+    ROUTER_MODEL: str = Field(default="deepseek-flash", description="意图路由极速分类模型")
 
-    # ---- [5] Tavily 联网搜索（可选） ----
+    # ---- [5] Rerank 重排序（两阶段检索：粗召回 + 交叉编码器精排） ----
+    RERANK_ENABLED: bool = Field(default=True, description="是否开启检索后 Rerank 重排序")
+    RERANK_MODEL: str = Field(default="Qwen/Qwen3-Reranker-8B", description="重排序模型名称")
+    RERANK_BASE_URL: str = Field(
+        default="https://api.siliconflow.cn/v1/rerank",
+        description="Rerank 接口完整地址（兼容硅基流动 / Jina / Cohere /v1/rerank 协议）",
+    )
+    RERANK_API_KEY: str = Field(
+        default="",
+        description="独立 Rerank API Key；留空则自动复用 EMBEDDING_API_KEY 或 DASHSCOPE_API_KEY",
+    )
+    RETRIEVE_CANDIDATE_CHILDREN: int = Field(
+        default=15,
+        ge=3,
+        le=50,
+        description="第一阶段 Qdrant 向量粗召回的子块数量",
+    )
+    RERANK_TOP_N: int = Field(
+        default=4,
+        ge=1,
+        le=20,
+        description="第二阶段 Rerank 精排后最终保留的父块数量",
+    )
+    RERANK_MIN_SCORE: float = Field(
+        default=0.10,
+        ge=0.0,
+        le=1.0,
+        description="Rerank 相关性最低分数门槛（过滤凑数的无关噪音片段）",
+    )
+
+    # ---- [6] Tavily 联网搜索（可选） ----
     TAVILY_API_KEY: str = Field(default="", description="Tavily 搜索 API Key（留空不影响启动）")
 
     # ---- [6] Web 服务与并发/内存保护参数 ----

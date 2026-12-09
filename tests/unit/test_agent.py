@@ -13,14 +13,19 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agent import retriever
+from src.agent import reranker, retriever
 from src.agent.graph_analyzer import build_and_analyze_subgraph
 from src.agent.truncator import truncate_to_max_tokens
 from src.agent.workflow import route_after_router, trim_conversation_history
 
 
-async def test_retriever_filters_by_target_folder_recursively(monkeypatch: pytest.MonkeyPatch):
+async def test_retriever_filters_by_target_folder_recursively(
+    test_settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
     """验证学习模式选择 target_folder='AI' 时，只检索 AI 及 AI/子目录 下的笔记，不会混入其它目录。"""
+    monkeypatch.setattr(retriever, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(reranker, "get_settings", lambda: test_settings)
     monkeypatch.setattr(retriever, "get_embeddings", AsyncMock(return_value=[[0.1, 0.2]]))
 
     captured_kwargs = {}
@@ -100,3 +105,45 @@ def test_truncator_clips_long_text():
     clipped = truncate_to_max_tokens(long_text, max_tokens=20)
     assert "安全截断" in clipped
     assert len(clipped) < len(long_text)
+
+
+async def test_reranker_reorders_filters_noise_and_falls_back(
+    test_settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """验证 Reranker 能把高分父块顶到第 1 位并剔除低分噪音；接口异常时优雅降级回原顺序。"""
+    test_settings.RERANK_ENABLED = True
+    test_settings.RERANK_API_KEY = "fake-rerank-key"
+    test_settings.RERANK_MIN_SCORE = 0.15
+    test_settings.RERANK_TOP_N = 2
+    monkeypatch.setattr(reranker, "get_settings", lambda: test_settings)
+
+    candidates = [
+        {"parent_id": "p0", "source_file": "Noise.md", "full_context": "无关噪音"},
+        {"parent_id": "p1", "source_file": "LlamaIndex.md", "full_context": "LlamaIndex 正确干货"},
+        {"parent_id": "p2", "source_file": "LowScore.md", "full_context": "擦边低分内容"},
+    ]
+
+    # 1. 模拟 Rerank 返回：原本排第 2 的 p1 得分 0.92 逆袭第 1，p0/p2 均低于 0.15 门槛被剔除
+    monkeypatch.setattr(
+        reranker,
+        "_post_rerank_api",
+        AsyncMock(
+            return_value=[
+                {"index": 1, "relevance_score": 0.92},
+                {"index": 2, "relevance_score": 0.08},
+                {"index": 0, "relevance_score": 0.01},
+            ]
+        ),
+    )
+    ranked = await reranker.rerank_parent_docs("LlamaIndex 怎么配", candidates)
+    assert [d["parent_id"] for d in ranked] == ["p1"]
+
+    # 2. 模拟外部接口超时崩溃 -> 优雅降级返回原始向量前 top_n 条，不抛异常
+    monkeypatch.setattr(
+        reranker,
+        "_post_rerank_api",
+        AsyncMock(side_effect= RuntimeError("rerank service timeout")),
+    )
+    fallback = await reranker.rerank_parent_docs("LlamaIndex 怎么配", candidates)
+    assert [d["parent_id"] for d in fallback] == ["p0", "p1"]

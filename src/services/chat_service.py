@@ -94,7 +94,7 @@ class ChatService:
                 elif kind == "on_chat_model_start" and node == "learning_agent":
                     yield {"event": "status", "data": json.dumps({"status": "🧠 正在思考..."})}
                 elif kind == "on_chat_model_start" and node == "organize_agent":
-                    yield {"event": "status", "data": json.dumps({"status": "📝 正在生成知识整理报告..."})}
+                    yield {"event": "status", "data": json.dumps({"status": "💭 正在深度思考并生成整理报告..."})}
                 elif kind == "on_tool_start":
                     yield {"event": "status", "data": json.dumps({"status": "🌐 正在联网搜索..."})}
 

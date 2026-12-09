@@ -49,10 +49,22 @@ def trim_conversation_history(messages: list[BaseMessage], max_turns: int = 5) -
     return messages[-(max_turns * 2) :]
 
 
-# ============ 2. 懒加载双模型客户端 ============
+# ============ 2. 懒加载多模型分工客户端 ============
+@lru_cache(maxsize=1)
+def get_router_llm() -> ChatOpenAI:
+    """意图路由轻量模型（默认 deepseek-flash，极速低成本完成 learning/organize 二分类）。"""
+    settings = get_settings()
+    return ChatOpenAI(
+        model=settings.ROUTER_MODEL,
+        openai_api_key=settings.DEEPSEEK_API_KEY,
+        openai_api_base=settings.DEEPSEEK_BASE_URL,
+        temperature=0,
+    )
+
+
 @lru_cache(maxsize=1)
 def get_organize_llm() -> ChatOpenAI:
-    """整理模式 & 意图路由模型（DeepSeek，低温度更稳定）。"""
+    """整理模式深度推理模型（默认 deepseek-v4-pro，专注全局脉络梳理与双链规划）。"""
     settings = get_settings()
     return ChatOpenAI(
         model=settings.DEEPSEEK_MODEL,
@@ -112,7 +124,7 @@ async def router_node(state: AgentState) -> dict:
     target_folder = state.get("target_folder") or ""
     selected_files = state.get("selected_files") or []
 
-    structured_router = get_organize_llm().with_structured_output(IntentResult, method="function_calling")
+    structured_router = get_router_llm().with_structured_output(IntentResult, method="function_calling")
     result = await structured_router.ainvoke(
         [
             SystemMessage(content=ROUTER_SYSTEM_PROMPT),
@@ -129,13 +141,12 @@ async def router_node(state: AgentState) -> dict:
 
 
 async def retrieve_node(state: AgentState) -> dict:
-    """本地两级向量检索节点：同时支持 selected_files 与 target_folder 过滤。"""
+    """本地两阶段检索节点（Qdrant 粗召回 + Reranker 精排）：同时支持 selected_files 与 target_folder 过滤。"""
     latest_query = state.get("query") or str(state["messages"][-1].content)
     context = await advanced_retrieve(
         query=latest_query,
         selected_files=state.get("selected_files") or None,
         target_folder=state.get("target_folder") or None,
-        top_k_children=5,
     )
     return {"retrieved_context": context}
 

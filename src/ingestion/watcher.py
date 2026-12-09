@@ -65,11 +65,21 @@ class DebouncedAsyncHandler(FileSystemEventHandler):
             self.loop.call_soon_threadsafe(_safe_put)
 
     def _cancel_timer(self, rel_path: str) -> None:
-        """取消指定路径尚未触发的防抖定时器。"""
+        """取消指定文件路径尚未触发的防抖定时器。"""
         with self._lock:
             timer = self._timers.pop(rel_path, None)
             if timer is not None:
                 timer.cancel()
+
+    def _cancel_timers_under_prefix(self, dir_rel_path: str) -> None:
+        """当整个文件夹被移动或删除时，批量取消该文件夹下所有排队中的文件防抖定时器。"""
+        prefix = dir_rel_path.strip("/") + "/"
+        with self._lock:
+            to_cancel = [k for k in self._timers if k.startswith(prefix)]
+            for key in to_cancel:
+                timer = self._timers.pop(key, None)
+                if timer is not None:
+                    timer.cancel()
 
     def _schedule_debounced(self, rel_path: str, payload: dict) -> None:
         """重置指定文件的尾沿防抖定时器：在停笔 debounce_seconds 后再投递。"""
@@ -119,32 +129,48 @@ class DebouncedAsyncHandler(FileSystemEventHandler):
         self._handle_write_event(event, "modified")
 
     def on_deleted(self, event: FileSystemEvent) -> None:
-        """删除事件无需防抖：立即取消该文件可能还在排队的写入定时器，并立刻投递删除。"""
-        if event.is_directory:
-            return
+        """删除事件无需防抖：支持单文件删除与整文件夹删除（Windows 删除目录只发一条目录事件）。"""
         src_path = Path(event.src_path)
-        if not is_supported_file(src_path):
+        rel_path = self._to_rel_path(src_path)
+        if rel_path is None or rel_path == ".":
             return
 
-        rel_path = self._to_rel_path(src_path)
-        if rel_path is None or self._privacy.is_path_ignored(rel_path):
+        if event.is_directory:
+            self._cancel_timers_under_prefix(rel_path)
+            self._enqueue({"type": "dir_deleted", "dir_rel_path": rel_path})
+            return
+
+        if not is_supported_file(src_path) or self._privacy.is_path_ignored(rel_path):
             return
 
         self._cancel_timer(rel_path)
         self._enqueue({"type": "deleted", "rel_path": rel_path, "full_path": str(src_path)})
 
     def on_moved(self, event: FileSystemEvent) -> None:
-        """文件移动/重命名：根据旧/新路径是否落入隐私区，转换成 delete / create / move 语义。"""
-        if event.is_directory:
-            return
+        """
+        移动/重命名事件：
+        - 整文件夹移动/重命名（含 Obsidian 删除文件夹移入 .trash/）→ 投递 dir_moved 批量处理；
+        - 单文件移动/重命名 → 根据旧/新路径是否落入隐私区，转换成 delete / create / move 语义。
+        """
         src_path = Path(event.src_path)
         dest_path = Path(event.dest_path)
-        if not is_supported_file(dest_path):
-            return
-
         old_rel = self._to_rel_path(src_path)
         new_rel = self._to_rel_path(dest_path)
         if old_rel is None or new_rel is None:
+            return
+
+        if event.is_directory:
+            self._cancel_timers_under_prefix(old_rel)
+            self._enqueue(
+                {
+                    "type": "dir_moved",
+                    "old_dir_rel_path": old_rel,
+                    "new_dir_rel_path": new_rel,
+                }
+            )
+            return
+
+        if not is_supported_file(dest_path):
             return
 
         self._cancel_timer(old_rel)
@@ -153,7 +179,7 @@ class DebouncedAsyncHandler(FileSystemEventHandler):
         new_ignored = self._privacy.is_path_ignored(new_rel)
 
         if not old_ignored and new_ignored:
-            # 移入隐私区 → 等价于删除旧索引
+            # 移入隐私区（如拖进 Private/ 或删除进 .trash/）→ 等价于删除旧索引
             self._enqueue({"type": "deleted", "rel_path": old_rel, "full_path": str(src_path)})
         elif old_ignored and not new_ignored:
             # 移出隐私区 → 等价于新建入库
