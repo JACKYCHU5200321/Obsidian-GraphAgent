@@ -71,7 +71,15 @@ class Settings(BaseSettings):
     DEEPSEEK_MODEL: str = Field(default="deepseek-v4-pro", description="整理模式深度推理模型")
     ROUTER_MODEL: str = Field(default="deepseek-flash", description="意图路由极速分类模型")
 
-    # ---- [5] Rerank 重排序（两阶段检索：粗召回 + 交叉编码器精排） ----
+    # ---- [5] Hybrid 混合检索（BM25 + 向量 RRF）与 Rerank 重排序 ----
+    BM25_ENABLED: bool = Field(default=True, description="是否开启本地内存 BM25 关键词双路混合召回")
+    BM25_TOP_K: int = Field(default=15, ge=1, le=50, description="BM25 关键词路召回的候选父块数量")
+    HYBRID_RRF_TOP_K: int = Field(
+        default=16,
+        ge=2,
+        le=40,
+        description="向量路与 BM25 路经 RRF 融合后送入 Reranker 的最大候选父块数量",
+    )
     RERANK_ENABLED: bool = Field(default=True, description="是否开启检索后 Rerank 重排序")
     RERANK_MODEL: str = Field(default="Qwen/Qwen3-Reranker-8B", description="重排序模型名称")
     RERANK_BASE_URL: str = Field(
@@ -83,13 +91,13 @@ class Settings(BaseSettings):
         description="独立 Rerank API Key；留空则自动复用 EMBEDDING_API_KEY 或 DASHSCOPE_API_KEY",
     )
     RETRIEVE_CANDIDATE_CHILDREN: int = Field(
-        default=15,
+        default=20,
         ge=3,
         le=50,
         description="第一阶段 Qdrant 向量粗召回的子块数量",
     )
     RERANK_TOP_N: int = Field(
-        default=4,
+        default=5,
         ge=1,
         le=20,
         description="第二阶段 Rerank 精排后最终保留的父块数量",

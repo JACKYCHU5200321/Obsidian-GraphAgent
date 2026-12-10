@@ -119,3 +119,22 @@ class DocumentRepository:
         cursor = self._parents.find({"parent_id": {"$in": parent_ids}})
         docs = await cursor.to_list(length=len(parent_ids))
         return {doc["parent_id"]: doc for doc in docs}
+
+    async def list_parents_in_scope(
+        self,
+        *,
+        selected_files: list[str] | None = None,
+        folder_files: list[str] | None = None,
+        limit: int = 3000,
+    ) -> list[dict[str, Any]]:
+        """按检索范围拉取候选父块列表（供本地内存 BM25 关键词检索路使用）。"""
+        query: dict[str, Any] = {}
+        target_files = selected_files or folder_files
+        if target_files:
+            query["source_file"] = {"$in": target_files}
+
+        cursor = self._parents.find(
+            query,
+            {"_id": 0, "parent_id": 1, "source_file": 1, "full_context": 1},
+        )
+        return await cursor.to_list(length=limit)

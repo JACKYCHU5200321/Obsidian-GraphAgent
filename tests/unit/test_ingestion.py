@@ -81,6 +81,17 @@ def test_chunker_strips_yaml_and_merges_hollow_headers():
     assert len(children) >= 1
 
 
+def test_chunker_splits_h3_and_caps_oversized_parents_with_breadcrumb():
+    """验证三级标题 ### 会独立成块，且超过 1800 字的超长小节会自动拆分并附带章节面包屑。"""
+    long_section = "# 顶层指南\n## 核心模块\n### 超长代码小节\n" + ("这是一段很长的技术实现细节说明。\n" * 160)
+    parents, _ = split_markdown_parent_child(long_section, "AI/LongNote.md")
+
+    assert len(parents) >= 2
+    assert all(len(p["full_context"]) <= 1850 for p in parents)
+    # 拆分出来的第 2 个父块顶部必须自动带有所属章节面包屑，不丢失上下文
+    assert "[所属章节: 顶层指南 > 核心模块 > 超长代码小节]" in parents[1]["full_context"]
+
+
 async def test_markdown_loader_and_registry(tmp_path: Path):
     """验证后缀注册表支持 .md/.pdf 并拒绝其它后缀，MarkdownLoader 能正常读出文本。"""
     md_file = tmp_path / "note.md"

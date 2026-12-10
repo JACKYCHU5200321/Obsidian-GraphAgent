@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agent import reranker, retriever
+from src.agent import bm25, reranker, retriever
 from src.agent.graph_analyzer import build_and_analyze_subgraph
 from src.agent.truncator import truncate_to_max_tokens
 from src.agent.workflow import route_after_router, trim_conversation_history
@@ -147,3 +147,34 @@ async def test_reranker_reorders_filters_noise_and_falls_back(
     )
     fallback = await reranker.rerank_parent_docs("LlamaIndex 怎么配", candidates)
     assert [d["parent_id"] for d in fallback] == ["p0", "p1"]
+
+
+def test_bm25_tech_tokenizer_and_rrf_fusion():
+    """验证技术分词器支持驼峰类名/中文双字匹配，且 RRF 能正确将两路榜首融合到前排。"""
+    docs = [
+        {"parent_id": "p_vec", "source_file": "AI/Concept.md", "full_context": "通用人工智能系统设计概论"},
+        {
+            "parent_id": "p_code",
+            "source_file": "AI/LlamaIndex.md",
+            "full_context": "使用 RetrieverQueryEngine 配置 similarity_top_k 参数",
+        },
+        {
+            "parent_id": "p_sec",
+            "source_file": "AI/Security.md",
+            "full_context": "安全规范推荐阅读 OWASP Top 10 与提示词注入防护指南",
+        },
+    ]
+
+    # 1. 仅搜局部驼峰子词 QueryEngine 也能精准命中 p_code
+    bm25_hits = bm25.bm25_search_parents("QueryEngine 参数怎么配", docs, top_k=2)
+    assert bm25_hits[0]["parent_id"] == "p_code"
+
+    # 2. 搜中文+英文缩写 OWASP 提示词注入 -> p_sec 排第一
+    sec_hits = bm25.bm25_search_parents("OWASP 提示词注入安全资料", docs, top_k=2)
+    assert sec_hits[0]["parent_id"] == "p_sec"
+
+    # 3. RRF 双路融合：p_code 在两路均上榜（得分最高），应排在融合结果第 1 位
+    vector_list = [docs[0], docs[1]]  # p_vec(#1), p_code(#2)
+    bm25_list = [docs[1], docs[2]]    # p_code(#1), p_sec(#2)
+    fused = bm25.reciprocal_rank_fusion([vector_list, bm25_list], top_k=3)
+    assert [d["parent_id"] for d in fused] == ["p_code", "p_vec", "p_sec"]
